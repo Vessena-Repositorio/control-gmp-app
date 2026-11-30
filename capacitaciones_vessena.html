@@ -821,7 +821,8 @@ summary.leg-y:hover{background:var(--g50)!important}
     </div>
     <div style="font-size:11px;color:var(--g600);background:#eff6ff;border:1px solid #bfdbfe;border-radius:var(--r);padding:8px 12px;margin-bottom:10px">
       Son <b>candidatas</b>, no duplicados confirmados: salen por <b>misma cédula</b>, mismo número de empleado o <b>nombre muy parecido</b>.
-      <b>Mirá las dos antes de unificar.</b> Al unificar, la ficha que elegís <b>se queda</b> y la otra desaparece del padrón:
+      Van agrupadas de más segura a más dudosa; si las dos tienen cédula y son distintas, ni aparecen.
+      <b>Mirá las dos antes de unificar</b> —dos personas pueden compartir nombre y apellido—. Al unificar, la ficha que elegís <b>se queda</b> y la otra desaparece del padrón:
       el nombre viejo queda como alias, así que <b>sus capacitaciones no se pierden</b> —se leen en la ficha que queda— y la fecha de alta que vale es la más vieja de las dos.
       No se puede deshacer desde acá.
     </div>
@@ -5155,18 +5156,31 @@ function paresDuplicados(){
       const a = PE[i], b = PE[j];
       const ca = String(a.ci || '').trim(), cb = String(b.ci || '').trim();
       const na = String(a.nro || '').trim(), nb = String(b.nro || '').trim();
-      let motivo = '', fuerza = 0;
-      if (ca && ca === cb) { motivo = 'misma cédula (' + ca + ')'; fuerza = 1000; }
-      else if (na && na === nb) { motivo = 'mismo número de empleado (' + na + ')'; fuerza = 900; }
+      let motivo = '', fuerza = 0, grupo = 0;
+      if (ca && ca === cb) { motivo = 'misma cédula (' + ca + ')'; fuerza = 1000; grupo = 0; }
+      else if (na && na === nb) { motivo = 'mismo número de empleado (' + na + ')'; fuerza = 900; grupo = 0; }
       else {
+        /* Cédulas distintas son dos personas, y se terminó: la cédula es el
+           dato que manda, así que ni se mira el nombre. */
+        if (ca && cb && ca !== cb) continue;
         let comun = false;
         for (const w of palabras[i]) if (palabras[j].has(w)) { comun = true; break; }
         if (!comun) continue;
         const s = parecidoEstricto(a.n, b.n);
         if (!s) continue;
         motivo = 'nombre muy parecido'; fuerza = s;
+        /* El sector separa el grano de la paja cuando lo único que hay es el
+           nombre. Dos personas distintas que comparten nombre de pila Y
+           apellido puntúan altísimo —pasan todas las palabras del más corto—,
+           y por el nombre solo no hay forma de distinguirlas: lo que las separa
+           es el sector (Claudia, 30/11/2026, sobre un par que la primera
+           version proponia: "no es la misma persona, son sectores diferentes").
+           No se descartan, porque alguien puede haber cambiado de sector: se
+           muestran aparte y abajo, dichas como lo que son. */
+        grupo = (a.s && b.s && a.s === b.s) ? 1 : 2;
+        if (na && nb && na !== nb) { motivo += ', pero con números de empleado distintos'; grupo = 2; }
       }
-      pares.push({ a, b, motivo, fuerza,
+      pares.push({ a, b, motivo, fuerza, grupo,
                    ca: (conteo.get(a) || {}).sesCount || 0,
                    cb: (conteo.get(b) || {}).sesCount || 0 });
     }
@@ -5174,7 +5188,7 @@ function paresDuplicados(){
   /* Primero los más seguros, y dentro de esos los que tienen una activa y una
      inactiva: ese es el caso que de verdad parte un legajo en dos. */
   const mixto = (x) => ((x.a.a !== false) !== (x.b.a !== false)) ? 0 : 1;
-  pares.sort((x, y) => mixto(x) - mixto(y) || y.fuerza - x.fuerza);
+  pares.sort((x, y) => x.grupo - y.grupo || mixto(x) - mixto(y) || y.fuerza - x.fuerza);
   return pares;
 }
 
@@ -5200,14 +5214,34 @@ window.abrirDuplicados = function(){
         attrQ(otra.n) + ',' + attrQ(p.n) + ')">Dejar esta y unificar la otra acá</button>' +
     '</div>';
   };
+  const ICONO = ['🔴', '🟡', '⚪'];
+  const COLOR = ['#991b1b', '#92400e', 'var(--g500)'];
+  /* Tres grupos, de más seguro a más dudoso. El tercero existe porque dos
+     personas distintas con el mismo nombre de pila y el mismo apellido no se
+     pueden separar mirando solo el nombre: lo que las separa es el sector, y
+     eso se dice en el encabezado en vez de dejarlo a la intuición. */
+  const TITULOS = [
+    ['Casi seguro que son la misma persona', 'Coincide la cédula o el número de empleado, que es el dato que identifica a alguien.'],
+    ['Probables: mismo sector', 'El nombre se parece mucho y están en el mismo sector.'],
+    ['Poco probables: sectores distintos', 'El nombre se parece, pero trabajan en sectores distintos — lo más común acá es que sean <b>dos personas</b> que comparten nombre y apellido. Unificá solo si estás segura de que es la misma y cambió de sector.'],
+  ];
+  const bloque = (x) =>
+    '<div style="border:1px solid var(--g200);border-radius:10px;padding:10px;margin-bottom:10px">' +
+    '<div style="font-size:10px;font-weight:700;color:' + COLOR[x.grupo] + ';margin-bottom:6px">' +
+      ICONO[x.grupo] + ' ' + h(x.motivo) +
+      (((x.a.a !== false) !== (x.b.a !== false)) ? ' · una activa y una inactiva' : '') +
+      (x.grupo === 2 && x.a.s && x.b.s && x.a.s !== x.b.s ? ' · ' + h(x.a.s) + ' vs ' + h(x.b.s) : '') + '</div>' +
+    '<div style="display:flex;gap:10px;flex-wrap:wrap">' + ficha(x.a, x.ca, x.b) + ficha(x.b, x.cb, x.a) + '</div>' +
+    '</div>';
   $('dup-list').innerHTML = pares.length
-    ? pares.map(x =>
-        '<div style="border:1px solid var(--g200);border-radius:10px;padding:10px;margin-bottom:10px">' +
-        '<div style="font-size:10px;font-weight:700;color:' + (x.fuerza >= 900 ? '#991b1b' : '#92400e') + ';margin-bottom:6px">' +
-          (x.fuerza >= 900 ? '🔴 ' : '🟡 ') + h(x.motivo) +
-          (((x.a.a !== false) !== (x.b.a !== false)) ? ' · una activa y una inactiva' : '') + '</div>' +
-        '<div style="display:flex;gap:10px;flex-wrap:wrap">' + ficha(x.a, x.ca, x.b) + ficha(x.b, x.cb, x.a) + '</div>' +
-        '</div>').join('')
+    ? [0, 1, 2].map(g => {
+        const delGrupo = pares.filter(x => x.grupo === g);
+        if (!delGrupo.length) return '';
+        return '<div style="font-size:12px;font-weight:800;color:var(--navy);margin:14px 0 4px 0">' +
+          ICONO[g] + ' ' + TITULOS[g][0] + ' (' + delGrupo.length + ')</div>' +
+          '<div style="font-size:10px;color:var(--g500);margin-bottom:8px">' + TITULOS[g][1] + '</div>' +
+          delGrupo.map(bloque).join('');
+      }).join('')
     : '<div style="padding:16px;background:#f0fdf4;border:1px solid #86efac;border-radius:8px;color:#166534;font-size:13px;font-weight:600;text-align:center">✓ No encontré fichas que parezcan la misma persona</div>';
   $('dup-modal').classList.add('show');
 };
