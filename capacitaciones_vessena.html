@@ -564,7 +564,7 @@ summary.leg-y:hover{background:var(--g50)!important}
   <input type="file" id="csv-input" accept=".csv,.txt" style="display:none">
   <input type="file" id="xlsx-admin" accept=".xlsx,.xls" style="display:none">
   <div style="font-size:11px;color:var(--g500);margin-bottom:8px;background:#fefce8;padding:8px 12px;border-radius:var(--r);border:1px solid #fef08a">
-    💡 <b>Importar planilla Administración:</b> subí el Excel con hojas VESSENA y MANPOWER. Detecta altas, bajas, tags y mantiene tus sectores asignados.
+    💡 <b>Importar planilla Administración:</b> subí el Excel con las hojas VESSENA, MANPOWER y TERCERISTAS. Los de TERCERISTAS entran como externos: no se les exige la inducción de ingreso. Detecta altas, bajas, tags y mantiene tus sectores asignados.
   </div>
   <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;align-items:flex-end">
     <div class="fg" style="flex:1;min-width:200px"><label>Buscar por nombre</label><input id="prsrch" placeholder="🔍 Escribí un nombre..." autocomplete="off"></div>
@@ -5125,7 +5125,20 @@ $('xlsx-admin').addEventListener('change',function(e){
       wb.SheetNames.forEach(sheetName=>{
         const ws=wb.Sheets[sheetName];
         const json=XLSX.utils.sheet_to_json(ws,{defval:''});
-        const isManpower=sheetName.toUpperCase().includes('MANPOWER');
+        /* El tipo lo manda la HOJA, no el sector. La planilla de Administración
+           viene con tres: VESSENA, MANPOWER y TERCERISTAS (Claudia, 30/11/2026,
+           pasó la planilla "así es como se sube"). Antes todo lo que no decía
+           MANPOWER quedaba como VESSENA, así que las 14 personas de la hoja
+           TERCERISTAS -Cleanway, Limpieza, Packs- entraban como personal propio
+           y les caía encima el control de inducciones.
+
+           Mirando la hoja y no el sector, cualquier empresa nueva que
+           Administración ponga ahí entra bien sola, sin que haya que agregarle
+           el sector a ninguna lista. */
+        const hoja=sheetName.toUpperCase();
+        const tipoHoja=hoja.includes('MANPOWER')?'MANPOWER'
+          :/TERCER/.test(hoja)?'EXTERNO'
+          :'VESSENA';
         json.forEach(row=>{
           let nombre='',sector='',nro='',ci='';
           Object.keys(row).forEach(k=>{
@@ -5145,7 +5158,7 @@ $('xlsx-admin').addEventListener('change',function(e){
             const parsed=parseSectorTags(sector);
             excelPeople.push({
               name:nombre.toUpperCase().replace(/\s+/g,' ').trim(),sectorOrig:sector.toUpperCase(),
-              sectorApp:parsed.sector,tags:parsed.tags,tipo:isManpower?'MANPOWER':'VESSENA',sheet:sheetName,
+              sectorApp:parsed.sector,tags:parsed.tags,tipo:tipoHoja,sheet:sheetName,
               nro,ci
             });
           }
@@ -5284,7 +5297,7 @@ $('xlsx-admin').addEventListener('change',function(e){
           });
           newHtml+='<option value="__nuevo__">+ Crear nuevo sector...</option>';
           newHtml+='</select></td>';
-          newHtml+='<td>'+bg(p.tipo,p.tipo==='MANPOWER'?'amber':'blue')+'</td>';
+          newHtml+='<td>'+bg(p.tipo,p.tipo==='MANPOWER'?'amber':p.tipo==='EXTERNO'?'gray':'blue')+'</td>';
           // Campo con lista para escribir parte del nombre: con un desplegable
           // de cien personas no habia forma de encontrar a nadie. Van primero
           // los parecidos, despues el resto y al final los ya reconocidos
