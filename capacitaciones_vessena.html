@@ -794,7 +794,13 @@ summary.leg-y:hover{background:var(--g50)!important}
      Ahora la firma sale de la sesion de Vessena y no se puede elegir. Lo que
      queda es la confirmacion, que sigue teniendo sentido: cambiar el plan anual
      no deberia pasar por un click distraido. -->
-<div class="modal-bg" id="pw-modal">
+<!-- z-index propio: este cartel confirma lo que se hace DESDE otro modal (la
+     lista de duplicados, el vinculador de registros), y todos los modal-bg
+     comparten el z-index 200, asi que ganaba el ultimo del documento y la
+     confirmacion quedaba tapada por la lista que la abrio: el boton parecia no
+     hacer nada (Claudia, 30/11/2026: "aprieto el boton y no me deja elegir").
+     El que pregunta va siempre arriba. -->
+<div class="modal-bg" id="pw-modal" style="z-index:300">
   <div class="modal" style="max-width:420px">
     <div style="font-size:14px;font-weight:800;color:var(--navy);margin-bottom:6px">Confirmar cambio en el plan</div>
     <div id="pw-detalle" style="font-size:12px;color:var(--g700);background:var(--g50);border:1px solid var(--g200);border-radius:var(--r);padding:10px 12px;margin-bottom:10px;max-height:220px;overflow-y:auto"></div>
