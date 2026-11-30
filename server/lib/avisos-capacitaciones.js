@@ -34,6 +34,24 @@ const ACTIVOS = ['1', 'true', 'si'].includes(
 const NAV = '#1a3352';
 const MESES = ['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic'];
 const MODULOS_INDUCCION = ['REGLAMENTO', 'INDUCCION GMP', 'INDUCCION SEGURIDAD/SALUD'];
+
+/**
+ * La induccion de ingreso se le exige a quien entra a trabajar a la planta:
+ * personal de Vessena y de Manpower. La gente de terceros -Cleanway, Packs,
+ * transportistas, externos de cualquier empresa- se capacita y queda
+ * registrada, pero no entra en el control (Claudia, 30/11/2026: "solo cuentan
+ * para las inducciones vessena y manpower, todo el resto no cuenta").
+ *
+ * Dos señales, porque el tipo no siempre viene cargado: el tipo EXTERNO y el
+ * SECTOR, que en la planilla de Administracion puede venir como Cleanway o
+ * Packs con el tipo puesto en VESSENA.
+ *
+ * Tiene que coincidir con SECTORES_DE_TERCEROS / esDeTerceros() de
+ * capacitaciones_vessena.html: si el correo y la pantalla usaran listas
+ * distintas, volveriamos a tener dos numeros sobre lo mismo que no cierran.
+ */
+const SECTORES_DE_TERCEROS = ['TRANSPORTISTA', 'EXTERNO', 'CLEANWAY', 'LIMPIEZA', 'PACKS',
+    'PAOLA HORNOZ'];
 const NOMBRE_MODULO = {
     'REGLAMENTO': 'Reglamento',
     'INDUCCION GMP': 'Inducción GMP',
@@ -59,6 +77,14 @@ function normTxt(s) {
     return String(s == null ? '' : s).toUpperCase()
         .replace(/[ÁÀÄÂ]/g, 'A').replace(/[ÉÈËÊ]/g, 'E').replace(/[ÍÌÏÎ]/g, 'I')
         .replace(/[ÓÒÖÔ]/g, 'O').replace(/[ÚÙÜÛ]/g, 'U').replace(/Ñ/g, 'N');
+}
+
+// Ver SECTORES_DE_TERCEROS arriba: quien no es personal de Vessena ni de
+// Manpower queda fuera del control de inducciones.
+function esDeTerceros(p) {
+    if (!p) return false;
+    if (String(p.tipo || '').toUpperCase() === 'EXTERNO') return true;
+    return SECTORES_DE_TERCEROS.includes(normTxt(p.s).trim());
 }
 
 /* El texto se busca en el tema Y en la descripcion juntos: antes las variantes
@@ -475,9 +501,14 @@ export async function revisarInduccionesPendientes({ forzar = false, soloPrevisu
             let sinFechaAlta = 0;
             let veteranosSinInduccion = 0;
             let antesDelSistema = 0;
+            let deTerceros = 0;
 
             for (const p of personal) {
                 if (!p || p.a === false) continue;
+
+                // Gente de terceros: se capacita y queda registrada, pero su
+                // induccion de ingreso no es nuestra. Ver esDeTerceros().
+                if (esDeTerceros(p)) { deTerceros++; continue; }
 
                 // Sin fecha de alta no se puede saber si es un ingreso reciente.
                 // Se cuentan aparte: son gente que este control NO esta mirando,
@@ -533,7 +564,7 @@ export async function revisarInduccionesPendientes({ forzar = false, soloPrevisu
             // Lo que este control NO esta mirando, visible siempre. Sin esto, un
             // "0 pendientes" puede significar que esta todo al dia o que casi
             // nadie tiene fecha de alta cargada, y no habria forma de saberlo.
-            const noEvaluados = { sinFechaAlta, veteranosSinInduccion, antesDelSistema };
+            const noEvaluados = { sinFechaAlta, veteranosSinInduccion, antesDelSistema, deTerceros };
 
             sinNingunaInduccion.sort((a, b) => String(a.nombre).localeCompare(String(b.nombre)));
 

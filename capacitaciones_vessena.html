@@ -1021,6 +1021,31 @@ function indFueraDeAlcance(p, resumen){
   return !!(primero && primero < alta);
 }
 
+/* ── Alcance por empleador ───────────────────────────────────────────────────
+   La inducción de ingreso se le exige a quien entra a trabajar a la planta:
+   personal de Vessena y de Manpower. El resto de la gente que se capacita
+   -Cleanway, Packs, transportistas, externos de cualquier empresa- queda
+   registrada y tiene su ficha con el historial, pero NO entra en el indicador
+   (Claudia, 30/11/2026: "solo cuentan para las inducciones vessena y manpower,
+   todo el resto -cleanway, packs, etc- no cuenta para este indicador").
+
+   Contarlos hundía el porcentaje con gente a la que la inducción no le
+   corresponde: no son ingresos nuestros, y nosotros no dictamos su inducción.
+
+   Se mira por dos señales, porque el tipo no siempre viene cargado: el tipo
+   EXTERNO -como entran los externos que se dan de alta a mano o desde el
+   histórico- y el SECTOR, que en la planilla de Administración puede venir
+   como Cleanway o Packs con el tipo puesto en VESSENA.
+
+   Si mañana aparece otra empresa tercerizada, se agrega al listado de abajo y
+   nada más: lo usan el Dashboard, el informe gerencial y el correo semanal. */
+const SECTORES_DE_TERCEROS = ['TRANSPORTISTA', 'EXTERNO', 'CLEANWAY', 'LIMPIEZA', 'PACKS',
+  // En una planilla quedo el nombre de la persona escrito en la columna
+  // sector; Claudia confirmo que tambien es externa (02/11/2026).
+  'PAOLA HORNOZ'];
+const esSectorExterno = (s) => SECTORES_DE_TERCEROS.includes(normTxt(s).trim());
+const esDeTerceros = (p) => !!p && ((p.tipo || '') === 'EXTERNO' || esSectorExterno(p.s));
+
 const SCOLORS=["#2563eb","#059669","#d97706","#dc2626","#7c3aed","#0d9488","#ec4899","#6366f1","#ea580c","#06b6d4","#84cc16","#f43f5e","#8b5cf6","#14b8a6","#f59e0b","#64748b","#0ea5e9","#b91c1c","#a16207","#4f46e5","#0369a1","#9333ea"];
 
 const DEF_PERS=[
@@ -2193,7 +2218,11 @@ V.dash=function(){
      Ramírez, que entró hace años, no le corresponde una inducción de 2026.
      Se cuentan aparte para que "no lo estamos mirando" no se lea como "está
      todo bien". */
-  const delAño=PE.filter(p=>String(p.fechaAlta||'').slice(0,4)===String(dashYear));
+  /* Y sale la gente de terceros: la inducción se les exige a los ingresos de
+     Vessena y Manpower. Ver esDeTerceros(). */
+  const altasDelAño=PE.filter(p=>String(p.fechaAlta||'').slice(0,4)===String(dashYear));
+  const tercerosDelAño=altasDelAño.filter(esDeTerceros);
+  const delAño=altasDelAño.filter(p=>!esDeTerceros(p));
   const altaNoEsIngreso=delAño.filter(p=>indFueraDeAlcance(p,resumenInd.get(p.n)));
   const ingresosDelAño=delAño.filter(p=>!indFueraDeAlcance(p,resumenInd.get(p.n)));
   ingresosDelAño.forEach(p=>{
@@ -2204,12 +2233,16 @@ V.dash=function(){
   const completos=Object.values(indByPerson).filter(p=>p.temas.size>=3).length;
   const parciales=totalInducidos-completos;
   $('st-ind').innerHTML=
-    '<div class="stat"><div class="lbl">👤 Ingresos del año</div><div class="val" style="color:var(--amber)">'+totalInducidos+'</div><div class="sub">personas con alta en '+dashYear+'</div></div>'+
+    '<div class="stat"><div class="lbl">👤 Ingresos del año</div><div class="val" style="color:var(--amber)">'+totalInducidos+'</div><div class="sub">altas de Vessena y Manpower en '+dashYear+'</div></div>'+
     '<div class="stat"><div class="lbl">✅ Inducción completa</div><div class="val" style="color:var(--green)">'+completos+'</div><div class="sub">tienen los 3 módulos</div></div>'+
     '<div class="stat"><div class="lbl">⚠️ Inducción parcial</div><div class="val" style="color:var(--red)">'+(parciales>0?parciales:'0')+'</div><div class="sub">les falta algún módulo</div></div>'+
     /* Lo que este cuadro NO esta mirando, a la vista: gente con el alta de este
        año en la ficha pero con registros anteriores, o sea que entro antes. */
-    (altaNoEsIngreso.length?'<div class="stat" title="'+altaNoEsIngreso.map(p=>p.n).join(', ')+'"><div class="lbl">ℹ️ Alta posterior al ingreso</div><div class="val" style="color:var(--g400)">'+altaNoEsIngreso.length+'</div><div class="sub">tienen registros anteriores a su alta: no son ingresos del año</div></div>':'');
+    (altaNoEsIngreso.length?'<div class="stat" title="'+altaNoEsIngreso.map(p=>p.n).join(', ')+'"><div class="lbl">ℹ️ Alta posterior al ingreso</div><div class="val" style="color:var(--g400)">'+altaNoEsIngreso.length+'</div><div class="sub">tienen registros anteriores a su alta: no son ingresos del año</div></div>':'')+
+    /* Los terceros no desaparecen del cuadro: se dicen, con nombre y empresa en
+       el globo, para que "no los estamos midiendo" no se lea como que no hay
+       nadie de terceros capacitándose. */
+    (tercerosDelAño.length?'<div class="stat" title="'+h(tercerosDelAño.map(p=>p.n+' ('+(p.empresa||p.s||'tercero')+')').join(', '))+'"><div class="lbl">🏢 Personal de terceros</div><div class="val" style="color:var(--g400)">'+tercerosDelAño.length+'</div><div class="sub">Cleanway, Packs, transportistas y externos: no entran en el indicador</div></div>':'');
   
   // Make KPI cards clickable
   const indCards=$('st-ind').querySelectorAll('.stat');
@@ -2362,6 +2395,7 @@ V.gerencia = function(){
   PE.forEach(p => {
     if (p.a === false) return;
     if (String(p.fechaAlta || '').slice(0, 4) !== String(year)) return;
+    if (esDeTerceros(p)) return;   // la inducción es de Vessena y Manpower
     if (indFueraDeAlcance(p, resumenGer.get(p.n))) return;
     const r = resumenGer.get(p.n);
     modulosPorPersona[p.n] = new Set(r ? r.modulos : []);
@@ -2425,7 +2459,7 @@ V.gerencia = function(){
   // Quién queda fuera de este control. Un indicador que dice "todo bien" sin
   // aclarar a cuánta gente no está mirando es peor que no tenerlo: se lee como
   // cobertura completa cuando es cobertura parcial.
-  const _ap = nuevosPendientes.aparte || { antesDelSistema: [], sinFechaAlta: [], veteranos: [] };
+  const _ap = nuevosPendientes.aparte || { antesDelSistema: [], sinFechaAlta: [], veteranos: [], terceros: [] };
   const _vet = _ap.veteranos || [];
   /* Los de más de un año sin la inducción completa van acá, con nombre: no son
      un ingreso reciente, pero son una brecha real y antes no aparecían en
@@ -2440,7 +2474,8 @@ V.gerencia = function(){
       (_vet.length > 40 ? '<br><i>… y ' + (_vet.length - 40) + ' más</i>' : '') +
       '</div></div>'
     : '';
-  const notaAlcance = (_ap.antesDelSistema.length || _ap.sinFechaAlta.length)
+  const _terc = _ap.terceros || [];
+  const notaAlcance = (_ap.antesDelSistema.length || _ap.sinFechaAlta.length || _terc.length)
     ? '<div style="margin-top:8px;background:var(--g50);border:1px solid var(--g200);border-radius:8px;padding:8px 12px;font-size:11px;color:var(--g600)">' +
       '<b style="color:var(--navy)">Fuera de este control:</b> ' +
       (_ap.antesDelSistema.length
@@ -2449,6 +2484,10 @@ V.gerencia = function(){
       (_ap.antesDelSistema.length && _ap.sinFechaAlta.length ? '· ' : '') +
       (_ap.sinFechaAlta.length
         ? '<b title="' + h(_ap.sinFechaAlta.map(p => p.n).join(', ')) + '">' + _ap.sinFechaAlta.length + '</b> sin fecha de alta cargada'
+        : '') +
+      ((_ap.antesDelSistema.length || _ap.sinFechaAlta.length) && _terc.length ? ' · ' : '') +
+      (_terc.length
+        ? '<b title="' + h(_terc.map(p => p.n + ' (' + (p.empresa || p.s || 'tercero') + ')').join(', ')) + '">' + _terc.length + '</b> son de terceros (Cleanway, Packs, transportistas, externos): la inducción se le exige a Vessena y Manpower'
         : '') +
       '<div style="font-size:10px;color:var(--g500);margin-top:3px">De ellos la app no sabe si hicieron la inducción: sabe que no puede saberlo. ' +
       'Las fechas de alta se corrigen en Personal, con “📅 Cargar fechas de ingreso” o “✏️ Editar alta”.</div></div>'
@@ -2678,10 +2717,13 @@ function grComputeNuevosPendientes(year) {
   const todayOnly = new Date(today.getFullYear(), today.getMonth(), today.getDate());
   const result = [];
   const resumen = indResumenPorPersona();
-  const aparte = { antesDelSistema: [], sinFechaAlta: [], veteranos: [] };
+  const aparte = { antesDelSistema: [], sinFechaAlta: [], veteranos: [], terceros: [] };
 
   PE.forEach(p => {
     if (p.a === false) return;
+    // La inducción de ingreso es de Vessena y Manpower: la gente de terceros no
+    // va a la lista de urgencias ni al correo semanal. Ver esDeTerceros().
+    if (esDeTerceros(p)) { aparte.terceros.push(p); return; }
     if (!p.fechaAlta) { aparte.sinFechaAlta.push(p); return; }
     let alta;
     try { alta = new Date(p.fechaAlta); if (isNaN(alta.getTime())) return; } catch(e) { return; }
@@ -6884,13 +6926,12 @@ sv = function() {
    Entran al padron con tipo EXTERNO, que es el filtro "Externos" del listado
    de Personal, y como inactivas, asi no cuentan en los indicadores de
    cobertura (Claudia, 02/11/2026: "tendriamos que hacer una seccion para
-   transportistas externos"). Si manana hay otro sector externo, se agrega
-   aca y nada mas. */
-const SECTORES_EXTERNOS = ['TRANSPORTISTA', 'EXTERNO', 'CLEANWAY', 'LIMPIEZA',
-  // En una planilla quedo el nombre de la persona escrito en la columna
-  // sector; Claudia confirmo que tambien es externa (02/11/2026).
-  'PAOLA HORNOZ'];
-const esSectorExterno = (s) => SECTORES_EXTERNOS.includes(normTxt(s).trim());
+   transportistas externos").
+
+   El listado de sectores de terceros y `esSectorExterno` viven arriba, en
+   "Alcance por empleador": es la misma pregunta que se hace el indicador de
+   inducciones, y tenerla escrita dos veces era pedir que se separaran. */
+const SECTORES_EXTERNOS = SECTORES_DE_TERCEROS;
 
 const COLS_HIST = {
   mes:'mes', fecha:'fecha', nombre:'nom', sector:'sec', tema:'tema',
