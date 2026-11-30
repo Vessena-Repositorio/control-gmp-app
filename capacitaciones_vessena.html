@@ -558,6 +558,7 @@ summary.leg-y:hover{background:var(--g50)!important}
       <button class="btn btn-o" id="btn-nuevo-ext" data-role="admin,editor" title="Dar de alta a alguien que se capacita pero no es personal de Vessena">👤 + Externo</button>
       <select id="rep-ext-anio" title="Año del reporte de externos" style="font-size:12px;padding:6px 8px;border:1px solid var(--g200);border-radius:6px"><option value="">Todos los años</option></select>
       <button class="btn btn-o" id="btn-rep-ext" title="Listado de externos por empresa con las capacitaciones que hicieron">🖨️ Reporte de externos</button>
+      <button class="btn btn-o" id="btn-dups" data-role="admin" title="Buscar la misma persona cargada dos veces (una activa y una inactiva) y unificar las fichas">🔗 Buscar duplicados</button>
       <button class="btn btn-o" id="btn-exp-pers">📥 Exportar</button>
     </div>
   </div>
@@ -805,6 +806,26 @@ summary.leg-y:hover{background:var(--g50)!important}
       <button class="btn btn-o" id="pw-no">Cancelar</button>
       <button class="btn btn-s" id="pw-ok">Confirmar</button>
     </div>
+  </div>
+</div>
+
+<!-- MODAL fichas duplicadas -->
+<div class="modal-bg" id="dup-modal">
+  <div class="modal" style="max-width:900px;max-height:92vh;display:flex;flex-direction:column">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:10px">
+      <div>
+        <div style="font-size:15px;font-weight:800;color:var(--navy)">🔗 Fichas que pueden ser la misma persona</div>
+        <div id="dup-sub" style="font-size:11px;color:var(--g500);margin-top:2px"></div>
+      </div>
+      <button class="btn btn-o" onclick="document.getElementById('dup-modal').classList.remove('show')">Cerrar</button>
+    </div>
+    <div style="font-size:11px;color:var(--g600);background:#eff6ff;border:1px solid #bfdbfe;border-radius:var(--r);padding:8px 12px;margin-bottom:10px">
+      Son <b>candidatas</b>, no duplicados confirmados: salen por <b>misma cédula</b>, mismo número de empleado o <b>nombre muy parecido</b>.
+      <b>Mirá las dos antes de unificar.</b> Al unificar, la ficha que elegís <b>se queda</b> y la otra desaparece del padrón:
+      el nombre viejo queda como alias, así que <b>sus capacitaciones no se pierden</b> —se leen en la ficha que queda— y la fecha de alta que vale es la más vieja de las dos.
+      No se puede deshacer desde acá.
+    </div>
+    <div id="dup-list" style="overflow:auto;flex:1"></div>
   </div>
 </div>
 
@@ -5047,6 +5068,13 @@ function guardarNumeros(p,ep){
   });
 }
 function attrTxt(s){return String(s).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;')}
+/* Un nombre como argumento de un onclick="...": primero se escapa para
+   JavaScript -comillas y barras- y recién después para HTML, que es el orden
+   que no se pisa a sí mismo. Devuelve el literal con sus comillas. */
+function attrQ(s){
+  const js=String(s==null?'':s).replace(/\\/g,'\\\\').replace(/'/g,"\\'");
+  return "'"+js.replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;')+"'";
+}
 /* Al elegir "ya está en la app" para una alta, esa persona deja de figurar
    entre las que pasan a inactivas. */
 function personaDeTexto(v){
@@ -5092,6 +5120,124 @@ function unificarPersona(dup,destino){
   const i=PE.indexOf(dup);
   if(i>=0)PE.splice(i,1);
 }
+
+/* ── Fichas duplicadas ───────────────────────────────────────────────────────
+   La misma persona cargada dos veces, una activa y una inactiva, con el nombre
+   escrito distinto. Pasa en la carga mensual: si un mes el nombre viene con un
+   apellido más, una letra de menos o el orden cambiado, el emparejamiento
+   falla, Administración da de alta a la "nueva" y marca de baja a la vieja.
+   Quedan las dos fichas y el legajo partido al medio -la vieja con dos
+   capacitaciones y la nueva con cuarenta- (Claudia, 30/11/2026: filtrando un
+   sector aparecieron tres casos de una misma persona activa e inactiva).
+
+   Hasta ahora esto solo se podía arreglar durante la importación mensual, si
+   uno se daba cuenta en el momento. Esto lo busca en todo el padrón y cuando
+   uno quiere.
+
+   Tres señales, de más a menos segura: misma cédula, mismo número de empleado,
+   y nombre muy parecido. La última usa parecidoEstricto(), que exige que TODAS
+   las palabras del nombre más corto tengan con quién emparejar y al menos una
+   idéntica: dos personas distintas que comparten apellido no son candidatos,
+   y el mismo apellido con el nombre escrito al revés o con una letra de menos
+   sí lo es. */
+function paresDuplicados(){
+  const st = persStats();
+  const conteo = new Map(st.map(x => [x.p, x]));
+  /* Con 487 fichas son 118.000 parejas, y parecidoEstricto() hace una
+     distancia de edición por cada par de palabras. Antes de llegar ahí se pide
+     que compartan al menos una palabra idéntica, que es algo que el parecido
+     estricto exige igual -al menos una palabra exacta- y que acá se resuelve
+     con una búsqueda en un conjunto. */
+  const palabras = PE.map(p => new Set(palabrasNombre(p.n)));
+  const pares = [];
+  for (let i = 0; i < PE.length; i++) {
+    for (let j = i + 1; j < PE.length; j++) {
+      const a = PE[i], b = PE[j];
+      const ca = String(a.ci || '').trim(), cb = String(b.ci || '').trim();
+      const na = String(a.nro || '').trim(), nb = String(b.nro || '').trim();
+      let motivo = '', fuerza = 0;
+      if (ca && ca === cb) { motivo = 'misma cédula (' + ca + ')'; fuerza = 1000; }
+      else if (na && na === nb) { motivo = 'mismo número de empleado (' + na + ')'; fuerza = 900; }
+      else {
+        let comun = false;
+        for (const w of palabras[i]) if (palabras[j].has(w)) { comun = true; break; }
+        if (!comun) continue;
+        const s = parecidoEstricto(a.n, b.n);
+        if (!s) continue;
+        motivo = 'nombre muy parecido'; fuerza = s;
+      }
+      pares.push({ a, b, motivo, fuerza,
+                   ca: (conteo.get(a) || {}).sesCount || 0,
+                   cb: (conteo.get(b) || {}).sesCount || 0 });
+    }
+  }
+  /* Primero los más seguros, y dentro de esos los que tienen una activa y una
+     inactiva: ese es el caso que de verdad parte un legajo en dos. */
+  const mixto = (x) => ((x.a.a !== false) !== (x.b.a !== false)) ? 0 : 1;
+  pares.sort((x, y) => mixto(x) - mixto(y) || y.fuerza - x.fuerza);
+  return pares;
+}
+
+window.abrirDuplicados = function(){
+  const pares = paresDuplicados();
+  $('dup-sub').textContent = pares.length
+    ? pares.length + (pares.length === 1 ? ' pareja a revisar' : ' parejas a revisar') + ' · sobre ' + PE.length + ' fichas del padrón'
+    : 'Sobre ' + PE.length + ' fichas del padrón';
+  const ficha = (p, cuantas, otra) => {
+    const act = p.a !== false;
+    return '<div style="flex:1;min-width:230px;background:' + (act ? '#f0fdf4;border:1px solid #bbf7d0' : 'var(--g50);border:1px solid var(--g200)') + ';border-radius:8px;padding:8px 10px">' +
+      '<div style="font-size:12px;font-weight:800;color:var(--navy)">' + h(p.n) + '</div>' +
+      '<div style="font-size:10px;color:var(--g500);margin-top:2px">' + h(p.s || 'sin sector') + ' · ' +
+        (act ? '<b style="color:var(--green)">activa</b>' : '<b style="color:var(--g500)">inactiva</b>') +
+        ' · ' + (p.tipo || 'VESSENA') + '</div>' +
+      '<div style="font-size:10px;color:var(--g600);margin-top:2px">' +
+        '<b>' + cuantas + '</b> capacitación' + (cuantas === 1 ? '' : 'es') +
+        (p.fechaAlta ? ' · alta ' + h(p.fechaAlta) : ' · sin alta') +
+        (p.fechaBaja ? ' · baja ' + h(p.fechaBaja) : '') +
+        (p.ci ? ' · CI ' + h(p.ci) : (p.nro ? ' · nº ' + h(p.nro) : '')) +
+      '</div>' +
+      '<button class="btn btn-s" style="font-size:10px;margin-top:6px" onclick="unificarFichas(' +
+        attrQ(otra.n) + ',' + attrQ(p.n) + ')">Dejar esta y unificar la otra acá</button>' +
+    '</div>';
+  };
+  $('dup-list').innerHTML = pares.length
+    ? pares.map(x =>
+        '<div style="border:1px solid var(--g200);border-radius:10px;padding:10px;margin-bottom:10px">' +
+        '<div style="font-size:10px;font-weight:700;color:' + (x.fuerza >= 900 ? '#991b1b' : '#92400e') + ';margin-bottom:6px">' +
+          (x.fuerza >= 900 ? '🔴 ' : '🟡 ') + h(x.motivo) +
+          (((x.a.a !== false) !== (x.b.a !== false)) ? ' · una activa y una inactiva' : '') + '</div>' +
+        '<div style="display:flex;gap:10px;flex-wrap:wrap">' + ficha(x.a, x.ca, x.b) + ficha(x.b, x.cb, x.a) + '</div>' +
+        '</div>').join('')
+    : '<div style="padding:16px;background:#f0fdf4;border:1px solid #86efac;border-radius:8px;color:#166534;font-size:13px;font-weight:600;text-align:center">✓ No encontré fichas que parezcan la misma persona</div>';
+  $('dup-modal').classList.add('show');
+};
+
+/* Unifica dos fichas del padrón. La que queda es `nDest`; `nDup` desaparece y
+   su nombre pasa a ser alias, así que sus capacitaciones se siguen leyendo.
+   Es el mismo unificarPersona() que ya usaba la importación mensual. */
+window.unificarFichas = function(nDup, nDest){
+  const dup = PE.find(p => p.n === nDup), destino = PE.find(p => p.n === nDest);
+  if (!dup || !destino) { alert('No encontré alguna de las dos fichas. Volvé a buscar duplicados.'); return; }
+  const st = persStats();
+  const cDup = (st.find(x => x.p === dup) || {}).sesCount || 0;
+  const cDest = (st.find(x => x.p === destino) || {}).sesCount || 0;
+  const altaFinal = (dup.fechaAlta && (!destino.fechaAlta || dup.fechaAlta < destino.fechaAlta))
+    ? dup.fechaAlta : (destino.fechaAlta || '');
+  pendingSave = function(){
+    unificarPersona(dup, destino);
+    sv();
+    logAudit('PERSONAL', 'Fichas unificadas: "' + nDup + '" (' + cDup + ' capacitaciones) → "' + nDest + '"');
+    V.pers();
+    abrirDuplicados();   // la lista se rearma sin la pareja que acabás de resolver
+  };
+  pedirConfirmacion(
+    '<b>Unificar dos fichas</b><br>' +
+    'Queda: <b>' + h(nDest) + '</b> (' + cDest + ' capacitaciones)<br>' +
+    'Desaparece: <b>' + h(nDup) + '</b> (' + cDup + ' capacitaciones, que pasan a leerse en la que queda)<br>' +
+    'Fecha de alta que vale: <b>' + h(altaFinal || 'ninguna de las dos la tiene') + '</b><br>' +
+    '<span style="color:#991b1b">No se puede deshacer desde la app.</span>'
+  );
+};
 
 let pendingImport=null;
 
@@ -5623,6 +5769,7 @@ function anosReporteExternos(){
   if(previo&&anos.includes(previo))sel.value=previo;
 }
 
+$('btn-dups').addEventListener('click',abrirDuplicados);
 $('btn-nuevo-ext').addEventListener('click',abrirAltaExterno);
 $('ext-guardar').addEventListener('click',guardarExterno);
 $('ext-nom').addEventListener('keydown',e=>{if(e.key==='Enter')$('ext-emp').focus()});
