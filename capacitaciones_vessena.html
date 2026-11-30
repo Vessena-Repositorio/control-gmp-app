@@ -2300,7 +2300,13 @@ V.gerencia = function(){
   const yearPL = PL.filter(p => (p.year || 2026) === year);
   // Personas activas: fecha válida en el año Y flag a !== false
   // (algunos registros pueden estar marcados a:false sin fechaBaja — se los excluye)
-  const activePE = PE.filter(p => wasActive(p, year) && p.a !== false);
+  /* El informe gerencial mide al personal de la casa: Vessena y Manpower. La
+     gente de terceros -Cleanway, Limpieza, Packs, transportistas, externos- se
+     capacita y queda registrada, pero no es nuestra plantilla, así que no entra
+     en ningún indicador de este informe (Claudia, 30/11/2026: "en el informe
+     gerencial solo tomar en cuenta vessena y manpower"). Ver esDeTerceros(). */
+  const activePE = PE.filter(p => wasActive(p, year) && p.a !== false && !esDeTerceros(p));
+  const tercerosActivos = PE.filter(p => wasActive(p, year) && p.a !== false && esDeTerceros(p));
 
   $('gr-subtitle').textContent = 'Año ' + year + ' · datos al ' + today.toLocaleDateString('es-UY');
 
@@ -2349,6 +2355,7 @@ V.gerencia = function(){
     const fp = findPerson(r.nom);
     if (!fp) return;                       // externos/sin match no cuentan
     if (fp.a === false) return;            // bajas no cuentan
+    if (esDeTerceros(fp)) return;          // terceros tampoco: no son plantilla
     personasCap.add(fp.n);
   });
   const cobPct = activePE.length > 0 ? Math.round((personasCap.size / activePE.length) * 100) : 0;
@@ -2373,9 +2380,14 @@ V.gerencia = function(){
   $('gr-cobertura').innerHTML =
     '<div class="gr-label">' + kpiCobIcon + ' Cobertura de personal</div>' +
     '<div class="gr-value">' + cobPct + '%</div>' +
-    '<div class="gr-sub"><b>' + personasCap.size + '</b> de <b>' + activePE.length + '</b> personas activas capacitadas al menos 1 vez</div>' +
+    '<div class="gr-sub"><b>' + personasCap.size + '</b> de <b>' + activePE.length + '</b> personas activas capacitadas al menos 1 vez <span style="color:var(--g400);font-size:10px" title="Personal de Vessena y Manpower. La gente de terceros se capacita y queda registrada, pero no es plantilla nuestra y no entra en los indicadores de este informe.">(Vessena y Manpower)</span></div>' +
     '<div class="gr-bar"><div class="gr-bar-fill" style="width:' + Math.min(cobPct,100) + '%;background:' + kpiCobBar + '"></div></div>' +
-    sinCapNote;
+    sinCapNote +
+    /* Cuánta gente no está mirando este informe, dicho en el informe: un 100%
+       de cobertura sin aclarar el universo se lee como "toda la planta". */
+    (tercerosActivos.length
+      ? '<div style="font-size:10px;color:var(--g500);margin-top:6px" title="' + h(tercerosActivos.map(p => p.n + ' (' + (p.empresa || p.s || 'tercero') + ')').join(', ')) + '">+ ' + tercerosActivos.length + ' de terceros, fuera de este informe</div>'
+      : '');
 
   /* ═══ KPI 3: INDUCCIONES COMPLETAS — los ingresos del año ═══
      Mismo criterio que el Dashboard, para que los dos tableros digan lo mismo
@@ -2582,7 +2594,7 @@ V.gerencia = function(){
     '<div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--g100)"><span style="color:var(--g600);font-size:12px">📝 Asistencias totales</span><span style="font-weight:800;color:var(--teal)">' + totalReg + '</span></div>' +
     '<div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--g100)"><span style="color:var(--g600);font-size:12px">⏱️ Horas de capacitación</span><span style="font-weight:800;color:var(--purple)">' + totalHrs.toFixed(1) + '</span></div>' +
     '<div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--g100)"><span style="color:var(--g600);font-size:12px">📊 Promedio de hs / persona</span><span style="font-weight:800;color:var(--amber)">' + promHrsPers + '</span></div>' +
-    '<div style="display:flex;justify-content:space-between;padding:8px 0"><span style="color:var(--g600);font-size:12px">👥 Personas activas</span><span style="font-weight:800;color:var(--g700)">' + activePE.length + '</span></div>';
+    '<div style="display:flex;justify-content:space-between;padding:8px 0"><span style="color:var(--g600);font-size:12px">👥 Personas activas <span style="font-size:10px;color:var(--g400)">(Vessena y Manpower)</span></span><span style="font-weight:800;color:var(--g700)">' + activePE.length + '</span></div>';
 };
 
 // Debug modal: mostrar detalle de los "en infracción" para verificar el cálculo
