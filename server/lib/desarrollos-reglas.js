@@ -1,0 +1,487 @@
+/**
+ * Desarrollos e Innovaciones — las reglas del proceso.
+ *
+ * Es politica, no dato: vive en el codigo para que se pueda revisar en un
+ * diff, igual que lib/permisos.js. Los plazos, las cadenas de tiempo y el
+ * catalogo de entregables salieron del Comite del 20/11/2026 y del panel de
+ * tiempos y responsabilidades.
+ *
+ * Todo el calculo pasa por acá y lo hace el SERVIDOR: la pantalla recibe las
+ * fechas ya calculadas y solo las dibuja. En capacitaciones tenemos la misma
+ * regla escrita dos veces -- en la app y en los avisos -- y cada vez que una
+ * cambio sin la otra, la pantalla y el correo dijeron cosas distintas sobre el
+ * mismo dato. Acá no se repite.
+ *
+ * Las fechas se manejan como texto 'YYYY-MM-DD' de punta a punta. Con objetos
+ * Date el servidor en UTC y la planta en UTC-3 no coinciden en el dia, y en un
+ * modulo donde todo son fechas tope eso se nota.
+ */
+
+// ─── Plazos por tipo y origen ───────────────────────────────────────────────
+//
+// Meses desde el ingreso hasta el lanzamiento. No son una meta: son el camino
+// critico medido mas medio mes de apertura y medio mes de recepcion,
+// produccion y liberacion.
+//
+// Los plazos que regian antes eran menores que el lead time de la etiqueta en
+// cuatro de las seis combinaciones, asi que no se podian cumplir ni con
+// ejecucion perfecta. Estos son los que salieron de medir la cadena real.
+export const PLAZOS = {
+    Simple:   { local: 6, importado: 8 },
+    Estandar: { local: 7, importado: 9 },
+    Complejo: { local: 9, importado: 11 },
+};
+
+// Si el cliente proporciona el arte (maquila) se ahorran los dos meses de
+// arte: un Simple local pasa de 6 a 4 meses.
+export const DESCUENTO_MAQUILA = 2;
+
+export const TIPOS = ['Complejo', 'Estandar', 'Simple'];
+export const ORIGENES = ['local', 'importado'];
+
+export const ESTADOS = ['Solicitud', 'Desarrollo', 'Lanzamiento', 'Cumplido',
+                        'En pausa', 'En carpeta', 'Discontinuado'];
+
+// Estados en los que el proyecto corre contra el reloj. Los demas no llevan
+// semaforo: un proyecto en carpeta no esta "atrasado".
+export const ESTADOS_ACTIVOS = ['Desarrollo', 'Lanzamiento'];
+
+// ─── Cadenas de tiempo ──────────────────────────────────────────────────────
+//
+// Los eslabones de cada cadena son secuenciales; las cadenas corren en
+// paralelo entre si. El plazo del proyecto lo define la mas larga, que en todo
+// proyecto con arte nuevo es el empaque. Son tiempos de PRIMERA COMPRA: en una
+// recompra no se repite el clise.
+export const CADENAS = [
+    { clave: 'empaque_local',    nombre: 'Empaque local (etiqueta, faja, caja)',
+      eslabones: [['Arte', 2], ['Clisé', 1], ['Producción', 2]], total: 5 },
+    { clave: 'empaque_importado', nombre: 'Empaque importado',
+      eslabones: [['Arte', 2], ['Producción', 1], ['Embarque', 4]], total: 7,
+      nota: 'Sin clisé; el embarque manda' },
+    { clave: 'mp_importada',     nombre: 'Materia prima importada',
+      eslabones: [['Producción', 1], ['Embarque', 4]], total: 5 },
+    { clave: 'mp_local',         nombre: 'Materia prima local',
+      eslabones: [['Entrega', 0.25]], total: 0.25 },
+    { clave: 'molde',            nombre: 'Molde o matriz',
+      eslabones: [['Fabricación', 2], ['Pruebas y ajustes', 0.5]], total: 2.5,
+      nota: 'Solo si el envase o la tapa son nuevos' },
+    { clave: 'estabilidad',      nombre: 'Estabilidad de fórmula',
+      eslabones: [['Prueba', 3]], total: 3 },
+    { clave: 'msp',              nombre: 'Registro / habilitación MSP',
+      eslabones: [['Trámite', 2]], total: 2 },
+];
+
+// Cuanto antes de la fecha objetivo tiene que estar cada hito. Sale de la
+// cadena de empaque: local 5 m, importado 7 m, mas el medio mes de cierre.
+const HITOS_DEF = [
+    {
+        clave: 'inicio_arte',
+        titulo: 'Inicio del arte',
+        detalle: 'Arranca la cadena de empaque',
+        antes: { local: 5.5, importado: 7.5 },
+        claves: ['arte_definido'],
+        // La app no puede ver que el arte esta "en marcha", solo si ya quedo
+        // definido. Por eso este hito avisa en amarillo y no en rojo: pasada
+        // la fecha todavia quedan los dos meses de arte, pero cada dia que se
+        // demore corre el lanzamiento.
+        soloAviso: true,
+        enMaquila: false,
+    },
+    {
+        clave: 'arte_oc',
+        titulo: 'Arte definido y OC de empaque y clisé emitida',
+        detalle: 'Si esto no sale, se pierde la cadena completa de empaque',
+        antes: { local: 3.5, importado: 5.5 },
+        claves: ['arte_definido', 'oc_empaque'],
+        enMaquila: true,   // el arte no aplica, la OC si
+    },
+    {
+        clave: 'material',
+        titulo: 'Material recibido y conforme',
+        detalle: 'Queda medio mes para producir y liberar',
+        antes: { local: 0.5, importado: 0.5 },
+        claves: ['materiales_recibidos'],
+        enMaquila: true,
+    },
+];
+
+// ─── Lineas de envasado ─────────────────────────────────────────────────────
+//
+// En las exigidas, Planificacion necesita la fecha probable de lanzamiento con
+// dos meses de anticipacion. Tres de los cuatro proyectos lanzados en 2026 se
+// atrasaron por disponibilidad de linea, no por el producto.
+export const LINEAS = [
+    { nombre: 'Bidonera', envase: 'Bidón', exigida: false,
+      que: 'Alcohol en gel, suavizante concentrado' },
+    { nombre: 'Alfie', envase: 'Doypack', exigida: false,
+      que: 'Deter ropa y suavizante 3 y 5 L, jabón de manos doypack 750 ml' },
+    { nombre: 'Alwid', envase: 'Botella PET', exigida: true,
+      que: 'Deter LV limón 1,25 L' },
+    { nombre: 'Bossar', envase: 'Doypack', exigida: true,
+      que: 'Deter ropa, suavizantes y limpiadores específicos de 400 a 900 ml' },
+    { nombre: 'Strunk', envase: 'Botella PET', exigida: true,
+      que: 'Limpiadores líquidos de superficies 900 ml y 1,8 L' },
+    { nombre: 'Elf', envase: 'Botella PET', exigida: true,
+      que: 'Deter LV de 640 ml a 1,35 L, jabón de manos botella 900 ml' },
+    { nombre: 'Alcoholes', envase: 'Botella PET', exigida: true,
+      que: 'Alcoholes, perfumadores y limpiadores específicos de 250 a 900 ml' },
+    { nombre: 'Hipoclorito 1 L', envase: 'PEAD', exigida: true,
+      que: 'Hipoclorito 1 L', nota: 'Etiquetado en línea' },
+    { nombre: 'Hipoclorito 2 L', envase: 'PEAD', exigida: true,
+      que: 'Hipoclorito 2 L', nota: 'Etiquetado previo fuera de línea: paso adicional' },
+    { nombre: 'Envasado manual', envase: '—', exigida: false, que: '' },
+    { nombre: 'Tercerizado', envase: '—', exigida: false, que: '' },
+    { nombre: 'Sin línea propia', envase: '—', exigida: false,
+      que: 'Producto terminado importado o comprado' },
+];
+
+export const LINEAS_EXIGIDAS = LINEAS.filter((l) => l.exigida).map((l) => l.nombre);
+
+// Cuantos meses antes del lanzamiento hay que avisarle a Planificacion.
+export const MESES_AVISO_LINEA = 2;
+
+// ─── Motivos de reprogramacion ──────────────────────────────────────────────
+//
+// Lista cerrada a proposito. Con texto libre, las 100 reprogramaciones de 2026
+// no se pudieron agrupar por causa, que era justamente la pregunta.
+export const MOTIVOS_REPROGRAMACION = [
+    'Material de empaque',
+    'Arte sin definir',
+    'Orden de compra sin emitir',
+    'Mínimo de compra',
+    'Pago del cliente',
+    'Presupuesto del proveedor',
+    'Negociación de precio con el proveedor',
+    'Fórmula o estabilidad',
+    'Muestras o sensoriales',
+    'Molde o equipamiento',
+    'Disponibilidad de línea',
+    'Regulatorio MSP',
+    'Decisión comercial',
+    'Pendiente de definición del cliente',
+];
+
+// ─── Tipos de decision ──────────────────────────────────────────────────────
+export const TIPOS_DECISION = [
+    { tipo: 'Aprobar un gasto o inversión',
+      quien: 'Finanzas, con propuesta de Ingeniería o Calidad',
+      fase: 'Factibilidad y Desarrollo',
+      siNo: 'Se frena la compra del componente y con ella toda la cadena de empaque' },
+    { tipo: 'Aceptar un costo o margen', quien: 'Comercial y Finanzas',
+      fase: 'Factibilidad',
+      siNo: 'No se puede cerrar el costeo ni emitir la orden de compra' },
+    { tipo: 'Definir un diseño o arte', quien: 'Calidad, con aprobación de Comercial',
+      fase: 'Desarrollo',
+      siNo: 'No arranca el clisé ni la producción: se pierde la cadena de empaque' },
+    { tipo: 'Priorizar entre proyectos o frente a la línea', quien: 'Comercial',
+      fase: 'Apertura y Liberación',
+      siNo: 'El proyecto queda sin lugar en el plan de producción' },
+    { tipo: 'Asumir o no una condición comercial',
+      quien: 'Comercial y Finanzas, con Compras', fase: 'Factibilidad',
+      siNo: 'La orden de compra no se emite y el lead time no arranca' },
+    { tipo: 'Continuar, pausar o discontinuar', quien: 'Comité Gerencial',
+      fase: 'Cualquiera',
+      siNo: 'El proyecto sigue ocupando lugar en la cartera sin avanzar' },
+];
+
+// ─── Catalogo de entregables ────────────────────────────────────────────────
+//
+// Se crean al abrir el proyecto. `aplica` decide cuales: un Simple no lleva
+// desarrollo de formula, estabilidad ni molde; un Estandar lleva estabilidad
+// solo si varia el activo; el empaque importado no lleva clise; en maquila el
+// arte lo da el cliente.
+//
+// Los responsables son claves de ROL, no personas. Quien ocupa cada rol vive
+// en la tabla des_roles, asi que un cambio de puesto no obliga a reescribir la
+// historia de todos los proyectos.
+export const FASES = ['Apertura', 'Factibilidad', 'Desarrollo',
+                      'Orden de compra', 'Validación', 'Liberación y lanzamiento'];
+
+const siempre = () => true;
+
+export const CATALOGO_TAREAS = [
+    // ── Apertura ────────────────────────────────────────────────────────────
+    { clave: 'mail_apertura', fase: 'Apertura',
+      titulo: 'Mail con posicionamiento de precio, costo objetivo y forecast',
+      r: ['comercial'], a: ['lider_desarrollo'], aplica: siempre },
+    { clave: 'clasificacion', fase: 'Apertura',
+      titulo: 'Clasificación del tipo de desarrollo',
+      r: ['lider_desarrollo'], a: [], aplica: siempre },
+    { clave: 'fecha_objetivo', fase: 'Apertura',
+      titulo: 'Fecha objetivo calculada',
+      r: ['lider_desarrollo'], a: ['comercial'], aplica: siempre },
+    { clave: 'linea_identificada', fase: 'Apertura',
+      titulo: 'Línea de envasado identificada',
+      r: ['lider_desarrollo', 'planificacion'], a: ['comercial'], aplica: siempre },
+    { clave: 'lead_time', fase: 'Apertura',
+      titulo: 'Lead time de componentes estimado',
+      r: ['lider_desarrollo', 'calidad'], a: [], aplica: siempre },
+    { clave: 'tope_arte_oc', fase: 'Apertura',
+      titulo: 'Fecha tope de definición de arte y de emisión de OC',
+      r: ['lider_desarrollo'], a: [], aplica: siempre },
+
+    // ── Factibilidad ────────────────────────────────────────────────────────
+    { clave: 'proveedores', fase: 'Factibilidad',
+      titulo: 'Contacto con proveedores y cotizaciones',
+      r: ['calidad'], a: [], aplica: siempre },
+    { clave: 'costeo_prelim', fase: 'Factibilidad',
+      titulo: 'Costeo preliminar dentro del costo objetivo',
+      r: ['calidad'], a: ['comercial', 'finanzas'], aplica: siempre },
+    { clave: 'viabilidad', fase: 'Factibilidad',
+      titulo: 'Viabilidad financiera',
+      r: ['finanzas'], a: [], aplica: siempre },
+    { clave: 'molde_necesidad', fase: 'Factibilidad',
+      titulo: 'Necesidad de molde, matriz o equipamiento',
+      r: ['ingenieria'], a: [], aplica: siempre },
+    { clave: 'componentes_compartidos', fase: 'Factibilidad',
+      titulo: 'Componentes compartidos con otros proyectos',
+      r: ['lider_desarrollo'], a: [], aplica: siempre },
+
+    // ── Desarrollo ──────────────────────────────────────────────────────────
+    { clave: 'arte_definido', fase: 'Desarrollo',
+      titulo: 'Arte de etiqueta o faja definido',
+      r: ['calidad'], a: ['comercial'],
+      // En maquila el arte lo da el cliente: no es un entregable nuestro, y
+      // por eso tambien se descuentan los dos meses del plazo.
+      aplica: (p) => !p.maquila },
+    { clave: 'material_empaque', fase: 'Desarrollo',
+      titulo: 'Elección de material de empaque',
+      r: ['calidad'], a: [], aplica: siempre },
+    { clave: 'formula', fase: 'Desarrollo',
+      titulo: 'Desarrollo de fórmula',
+      r: ['calidad'], a: [], aplica: (p) => p.tipo === 'Complejo' },
+    { clave: 'estabilidad', fase: 'Desarrollo',
+      titulo: 'Estabilidad de fórmula',
+      r: ['calidad', 'control_calidad'], a: [],
+      aplica: (p) => p.tipo === 'Complejo' || (p.tipo === 'Estandar' && p.varia_activo) },
+    { clave: 'sensoriales', fase: 'Desarrollo',
+      titulo: 'Ciclo de muestras y pruebas sensoriales',
+      r: ['aseguramiento'], a: [], aplica: siempre },
+    { clave: 'molde', fase: 'Desarrollo',
+      titulo: 'Molde, matriz y equipamiento',
+      r: ['ingenieria'], a: [], aplica: (p) => p.tipo === 'Complejo' },
+    { clave: 'clise', fase: 'Desarrollo',
+      titulo: 'Clisé comprado y etiquetas enviadas a imprimir',
+      r: ['compras'], a: ['calidad'],
+      // El empaque importado no lleva clise: su cadena es arte, produccion y
+      // embarque.
+      aplica: (p) => p.origen !== 'importado' },
+
+    // ── Orden de compra ─────────────────────────────────────────────────────
+    { clave: 'presupuesto', fase: 'Orden de compra',
+      titulo: 'Presupuesto del proveedor recibido',
+      r: ['calidad'], a: [], aplica: siempre },
+    { clave: 'pago_cliente', fase: 'Orden de compra',
+      titulo: 'Condición de pago del cliente acordada',
+      r: ['compras'], a: ['finanzas'], aplica: siempre },
+    { clave: 'minimo_compra', fase: 'Orden de compra',
+      titulo: 'Mínimo de compra resuelto o consolidado',
+      r: ['compras'], a: ['comercial'], aplica: siempre },
+    { clave: 'oc_empaque', fase: 'Orden de compra',
+      titulo: 'OC de empaque y clisé emitida',
+      r: ['compras'], a: ['lider_desarrollo', 'calidad'], aplica: siempre },
+    { clave: 'oc_mp', fase: 'Orden de compra',
+      titulo: 'OC de materia prima emitida',
+      r: ['compras'], a: ['lider_desarrollo', 'calidad'], aplica: siempre },
+
+    // ── Validacion ──────────────────────────────────────────────────────────
+    { clave: 'especificaciones', fase: 'Validación',
+      titulo: 'Especificaciones generadas',
+      r: ['control_calidad'], a: ['calidad'], aplica: siempre },
+    { clave: 'datos_logisticos', fase: 'Validación',
+      titulo: 'Datos logísticos y alta en sistema',
+      r: ['control_calidad'], a: [], aplica: siempre },
+    { clave: 'msp', fase: 'Validación',
+      titulo: 'Registro y habilitación MSP',
+      r: ['calidad'], a: [], aplica: siempre },
+    { clave: 'informe_estabilidad', fase: 'Validación',
+      titulo: 'Informe de estabilidad y sensoriales finales',
+      r: ['aseguramiento'], a: [], aplica: siempre },
+    { clave: 'costeo_final', fase: 'Validación',
+      titulo: 'Costeo final del producto',
+      r: ['calidad'], a: ['finanzas'], aplica: siempre },
+
+    // ── Liberacion y lanzamiento ────────────────────────────────────────────
+    { clave: 'materiales_recibidos', fase: 'Liberación y lanzamiento',
+      titulo: 'Materiales recibidos y conformes',
+      r: ['control_calidad'], a: [], aplica: siempre },
+    { clave: 'fecha_produccion', fase: 'Liberación y lanzamiento',
+      titulo: 'Fecha de producción acordada (aviso 2 meses antes)',
+      r: ['lider_desarrollo', 'planificacion'], a: ['comercial'], aplica: siempre },
+    { clave: 'plan_produccion', fase: 'Liberación y lanzamiento',
+      titulo: 'Plan de producción y envasado cargado',
+      r: ['operaciones', 'planificacion'], a: [], aplica: siempre },
+    { clave: 'produccion_lote', fase: 'Liberación y lanzamiento',
+      titulo: 'Producción del lote',
+      r: ['operaciones'], a: [], aplica: siempre },
+    { clave: 'liberacion_lote', fase: 'Liberación y lanzamiento',
+      titulo: 'Liberación del lote',
+      r: ['control_calidad'], a: [], aplica: siempre },
+    { clave: 'lecciones', fase: 'Liberación y lanzamiento',
+      titulo: 'Lecciones aprendidas registradas',
+      r: ['lider_desarrollo'], a: [], aplica: siempre },
+];
+
+/** Los entregables que le tocan a este proyecto, segun su clasificacion. */
+export function tareasDe(proyecto) {
+    return CATALOGO_TAREAS
+        .filter((t) => t.aplica(proyecto))
+        .map((t, i) => ({ clave: t.clave, fase: t.fase, titulo: t.titulo,
+                          responsables: t.r, aprobadores: t.a, orden: i }));
+}
+
+// ─── Fechas ─────────────────────────────────────────────────────────────────
+
+/**
+ * Suma meses a una fecha 'YYYY-MM-DD'. Acepta medios meses y negativos, que es
+ * como estan escritos los hitos ("objetivo menos 5,5 meses").
+ *
+ * La parte entera se suma como meses de calendario y el resto como dias a
+ * razon de 30 por mes, asi que medio mes son 15 dias. Si el mes destino no
+ * tiene ese dia -- el 31 en un mes de 30 -- cae al ultimo del mes en vez de
+ * desbordar al siguiente, que es lo que hace Date por su cuenta y lo que haria
+ * que "6 meses desde el 31 de agosto" diera el 3 de marzo.
+ */
+export function sumarMeses(iso, meses) {
+    if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return null;
+    const [y, m, d] = iso.split('-').map(Number);
+    const enteros = meses < 0 ? Math.ceil(meses) : Math.floor(meses);
+    const resto = meses - enteros;
+
+    const f = new Date(Date.UTC(y, m - 1, 1));
+    f.setUTCMonth(f.getUTCMonth() + enteros);
+    const ultimoDia = new Date(Date.UTC(f.getUTCFullYear(), f.getUTCMonth() + 1, 0)).getUTCDate();
+    f.setUTCDate(Math.min(d, ultimoDia));
+    if (resto) f.setUTCDate(f.getUTCDate() + Math.round(resto * 30));
+    return f.toISOString().slice(0, 10);
+}
+
+/** Dias de `desde` a `hasta`. Negativo si `hasta` ya paso. */
+export function diasEntre(desde, hasta) {
+    if (!desde || !hasta) return null;
+    const a = Date.parse(desde + 'T00:00:00Z');
+    const b = Date.parse(hasta + 'T00:00:00Z');
+    if (Number.isNaN(a) || Number.isNaN(b)) return null;
+    return Math.round((b - a) / 86400000);
+}
+
+/** El plazo en meses que le corresponde a esta clasificacion. */
+export function plazoDe(proyecto) {
+    const porTipo = PLAZOS[proyecto.tipo];
+    if (!porTipo) return null;
+    const base = porTipo[proyecto.origen];
+    if (base === undefined) return null;
+    return proyecto.maquila ? base - DESCUENTO_MAQUILA : base;
+}
+
+/**
+ * La fecha objetivo que sale del calculo. No se carga a mano: la fecha se
+ * fijaba a criterio y cuatro de seis combinaciones eran imposibles de cumplir.
+ */
+export function fechaObjetivoCalculada(proyecto) {
+    const plazo = plazoDe(proyecto);
+    if (plazo === null || !proyecto.fecha_ingreso) return null;
+    return sumarMeses(proyecto.fecha_ingreso, plazo);
+}
+
+/**
+ * Los hitos del proyecto, contados hacia atras desde la fecha objetivo
+ * VIGENTE: es la que dice cuando hay que tener cada cosa hoy. La original
+ * queda guardada aparte y es contra la que se mide el cumplimiento.
+ *
+ * `cumplido` mira los entregables que le dan sentido al hito. Si alguno no le
+ * toca a este proyecto -- el arte en maquila -- no cuenta en contra.
+ */
+export function hitosDe(proyecto, tareas = []) {
+    const objetivo = proyecto.fecha_objetivo_actual || proyecto.fecha_objetivo;
+    if (!objetivo || !proyecto.origen) return [];
+    const hechas = new Map(tareas.map((t) => [t.clave, t.estado]));
+
+    return HITOS_DEF
+        .filter((h) => (proyecto.maquila ? h.enMaquila : true))
+        .map((h) => {
+            const claves = h.claves.filter((c) => hechas.has(c));
+            const cumplido = claves.length > 0 &&
+                claves.every((c) => hechas.get(c) === 'hecha' || hechas.get(c) === 'no_aplica');
+            return {
+                clave: h.clave,
+                titulo: h.titulo,
+                detalle: h.detalle,
+                soloAviso: !!h.soloAviso,
+                fecha: sumarMeses(objetivo, -h.antes[proyecto.origen]),
+                cumplido,
+                // Si no queda ningun entregable que lo respalde, el hito no se
+                // puede evaluar: se dice, no se da por cumplido.
+                evaluable: claves.length > 0,
+            };
+        });
+}
+
+/**
+ * El semaforo. Se calcula, no se carga: un estado que alguien pone a mano
+ * dice como se siente el proyecto, no como esta.
+ *
+ *   rojo     paso una fecha tope sin cumplirse, paso la fecha objetivo, o hay
+ *            una decision vencida que lo traba
+ *   amarillo un hito vence dentro de los proximos 30 dias, hay una decision
+ *            pendiente, o paso el inicio del arte sin que el arte este definido
+ *   verde    dentro de plazo y sin hitos vencidos
+ *
+ * Los proyectos que no estan corriendo -- Solicitud, En pausa, En carpeta,
+ * Discontinuado, Cumplido -- no llevan semaforo: 'gris'.
+ */
+export function semaforoDe(proyecto, hitos = [], decisiones = [], hoy) {
+    if (!ESTADOS_ACTIVOS.includes(proyecto.estado)) return { color: 'gris', porque: [] };
+
+    const porque = [];
+    let rojo = false, amarillo = false;
+
+    const objetivo = proyecto.fecha_objetivo_actual || proyecto.fecha_objetivo;
+    if (objetivo && diasEntre(hoy, objetivo) < 0) {
+        rojo = true;
+        porque.push('Pasó la fecha objetivo');
+    }
+
+    for (const h of hitos) {
+        if (!h.fecha || h.cumplido || !h.evaluable) continue;
+        const dias = diasEntre(hoy, h.fecha);
+        if (dias === null) continue;
+        if (dias < 0) {
+            if (h.soloAviso) { amarillo = true; porque.push(h.titulo + ': pasó sin cumplirse (cada día corre el lanzamiento)'); }
+            else { rojo = true; porque.push(h.titulo + ': venció el ' + h.fecha); }
+        } else if (dias <= 30) {
+            amarillo = true;
+            porque.push(h.titulo + ': vence en ' + dias + ' día' + (dias === 1 ? '' : 's'));
+        }
+    }
+
+    for (const d of decisiones) {
+        if (d.estado !== 'pendiente') continue;
+        if (d.fecha_tope && diasEntre(hoy, d.fecha_tope) < 0) {
+            rojo = true;
+            porque.push('Decisión vencida: ' + d.que);
+        } else {
+            amarillo = true;
+            porque.push('Decisión pendiente: ' + d.que);
+        }
+    }
+
+    return { color: rojo ? 'rojo' : amarillo ? 'amarillo' : 'verde', porque };
+}
+
+/**
+ * Cuando hay que avisarle a Planificacion. Solo en las lineas exigidas: en
+ * Bidonera y Alfie no hace falta porque son las menos colapsadas.
+ */
+export function avisoLinea(proyecto, hoy) {
+    if (!LINEAS_EXIGIDAS.includes(proyecto.linea)) return null;
+    if (!ESTADOS_ACTIVOS.includes(proyecto.estado)) return null;
+    const objetivo = proyecto.fecha_objetivo_actual || proyecto.fecha_objetivo;
+    if (!objetivo) return null;
+    const desde = sumarMeses(objetivo, -MESES_AVISO_LINEA);
+    const dias = diasEntre(hoy, objetivo);
+    return { desde, dias, toca: diasEntre(hoy, desde) <= 0 };
+}
+
+/** 'YYYY-MM' de una fecha, para detectar dos lanzamientos en el mismo mes. */
+export const mesDe = (iso) => (iso ? String(iso).slice(0, 7) : null);

@@ -22,6 +22,7 @@ import { rutasProductosEan } from './routes/productos-ean.js';
 import { rutasAuditorias } from './routes/auditorias.js';
 import { rutasControlDocumentos } from './routes/control-documentos.js';
 import { rutasDatosLogisticos } from './routes/datos-logisticos.js';
+import { rutasDesarrollos } from './routes/desarrollos.js';
 import { rutasLecturaPublica } from './routes/lectura-publica.js';
 import { hayCompresion } from './lib/comprimir-foto.js';
 import { rutasCorreo } from './routes/correo.js';
@@ -163,6 +164,7 @@ app.use('/api/productos-ean', rutasProductosEan);
 app.use('/api/auditorias', rutasAuditorias);
 app.use('/api/control-documentos', rutasControlDocumentos);
 app.use('/api/datos-logisticos', rutasDatosLogisticos);
+app.use('/api/desarrollos', rutasDesarrollos);
 // Sin sesion: la usan los operarios desde el QR (el token es la llave).
 app.use('/api/lectura', rutasLecturaPublica);
 app.use('/api/envases-captura', rutasEnvasesCaptura);

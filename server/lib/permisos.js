@@ -54,6 +54,7 @@ export const RECURSOS = [
     'sao001-carga',
     'control-documentos',
     'datos-logisticos',
+    'desarrollos',
 ];
 
 /** Que archivo sirve cada recurso, para que el servidor pueda protegerlos. */
@@ -76,6 +77,7 @@ export const ARCHIVO_POR_RECURSO = {
     'sao001-carga': 'sao001-carga.html',
     'control-documentos': 'control-documentos.html',
     'datos-logisticos': 'datos-logisticos.html',
+    'desarrollos': 'desarrollos.html',
 };
 
 /** true si el rol habilita esa accion sobre el recurso. */

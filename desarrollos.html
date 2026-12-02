@@ -1,0 +1,993 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Vessena S.A. — Desarrollos e Innovaciones</title>
+<style>
+:root{--bg:#F5F6F8;--srf:#FFFFFF;--brd:#E1E4EA;--brdL:#EEF0F3;--txt:#1B1E25;--txS:#5A6170;--txM:#8B92A0;--pri:#1E40AF;--priL:#EFF6FF;--red:#DC2626;--redL:#FEF2F2;--grn:#16A34A;--grnL:#F0FDF4;--wrn:#D97706;--wrnL:#FFFBEB;--vio:#6D28D9;--vioL:#F5F3FF;--ves:#C41E2A;--side:#1B1E25;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0F141B;--srf:#171E27;--brd:#2A3442;--brdL:#222B36;--txt:#E7ECF2;--txS:#A3AEBC;--txM:#7C8796;--pri:#7FA2F5;--priL:#1C2A47;--red:#F28B82;--redL:#3A1D1D;--grn:#6FCF97;--grnL:#16301F;--wrn:#F4B860;--wrnL:#352812;--vio:#B9A3F5;--vioL:#2A2240;--side:#0A0E13;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0F141B;--srf:#171E27;--brd:#2A3442;--brdL:#222B36;--txt:#E7ECF2;--txS:#A3AEBC;--txM:#7C8796;--pri:#7FA2F5;--priL:#1C2A47;--red:#F28B82;--redL:#3A1D1D;--grn:#6FCF97;--grnL:#16301F;--wrn:#F4B860;--wrnL:#352812;--vio:#B9A3F5;--vioL:#2A2240;--side:#0A0E13;color-scheme:dark}
+*,*::before,*::after{box-sizing:inherit;margin:0;padding:0}
+body{font-family:'Inter',-apple-system,system-ui,"Segoe UI",Arial,sans-serif;background:var(--bg);color:var(--txt);font-size:14px;min-height:100%;font-variant-numeric:tabular-nums}
+input,select,textarea,button{font-family:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--pri);outline-offset:2px}
+[hidden]{display:none!important}
+::-webkit-scrollbar{width:6px;height:6px}::-webkit-scrollbar-thumb{background:#bbb;border-radius:3px}
+
+.side{position:fixed;top:0;left:0;bottom:0;width:220px;background:var(--side);display:flex;flex-direction:column;z-index:10;padding-top:env(safe-area-inset-top,0px)}
+.side .cab{padding:16px 16px 14px;border-bottom:1px solid rgba(255,255,255,.08)}
+.side .cab .marca{font-size:10px;font-weight:800;color:#F87171;letter-spacing:.1em;text-transform:uppercase}
+.side .cab .tit{font-size:15px;font-weight:800;color:#fff;margin-top:2px}
+.side .yo{padding:10px 16px;border-bottom:1px solid rgba(255,255,255,.06);font-size:12px;color:rgba(255,255,255,.75)}
+.side .yo b{display:block;color:#fff;font-size:13px}
+.side nav{flex:1;padding:6px 0;overflow-y:auto}
+.side nav button,.side .salir{display:flex;align-items:center;gap:9px;width:calc(100% - 12px);margin:1px 6px;padding:9px 14px;border:0;background:transparent;border-radius:5px;cursor:pointer;font-size:12.5px;color:rgba(255,255,255,.65);text-align:left}
+.side nav button[aria-current=page]{background:rgba(255,255,255,.1);color:#fff;font-weight:600}
+.side nav button:hover,.side .salir:hover{color:#fff}
+.side .pie{padding:6px;border-top:1px solid rgba(255,255,255,.08)}
+.main{margin-left:220px;padding:20px 28px 40px}
+@media (max-width:820px){.side{position:static;width:auto}.side nav{display:flex;flex-wrap:wrap}.side nav button{width:auto}.main{margin-left:0;padding:16px}}
+
+h1.pag{font-size:20px;font-weight:800;margin:0 0 4px}
+p.pag-sub{font-size:12.5px;color:var(--txS);margin:0 0 14px;max-width:760px;line-height:1.55}
+.fila-tit{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.card{background:var(--srf);border:1px solid var(--brd);border-radius:9px;padding:18px;margin-bottom:14px}
+.ctx-help{background:var(--priL);border:1px solid rgba(30,64,175,.12);border-radius:8px;padding:10px 14px;margin-bottom:14px;font-size:12.5px;color:var(--pri);line-height:1.55}
+.ctx-help.warn{background:var(--wrnL);border-color:rgba(217,119,6,.15);color:var(--wrn)}
+.ctx-help.bad{background:var(--redL);border-color:rgba(220,38,38,.15);color:var(--red)}
+.ctx-help.ok{background:var(--grnL);border-color:rgba(22,163,74,.15);color:var(--grn)}
+.btn{padding:7px 15px;border-radius:6px;border:none;cursor:pointer;font-size:12.5px;font-weight:600;display:inline-flex;align-items:center;gap:5px;background:var(--pri);color:#fff}
+.btn.g{background:transparent;color:var(--txS);border:1px solid var(--brd)}
+.btn.sm{padding:4px 10px;font-size:11.5px;background:transparent;color:var(--txS);border:1px solid var(--brd)}
+.btn.red{background:var(--red);color:#fff}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.bg{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:700;white-space:nowrap}
+label.fd{display:block;margin-bottom:10px}
+label.fd span{font-size:11px;font-weight:700;color:var(--txS);margin-bottom:3px;display:block;text-transform:uppercase;letter-spacing:.04em}
+input.in,select.in,textarea.in{width:100%;padding:8px 11px;border:1px solid var(--brd);border-radius:6px;font-size:13px;background:var(--srf);color:var(--txt)}
+textarea.in{min-height:64px;resize:vertical}
+
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:12px;margin-bottom:14px}
+.kpi{background:var(--srf);border:1px solid var(--brd);border-radius:9px;padding:14px 16px}
+.kpi .v{font-size:23px;font-weight:800;white-space:nowrap}
+.kpi .l{font-size:12px;color:var(--txS)}
+
+.filtros{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:12px}
+.filtros input[type=search]{flex:1 1 240px;max-width:380px}
+.filtros select{max-width:230px}
+.conteo{margin-left:auto;font-size:12.5px;color:var(--txS)}
+.tabla{overflow-x:auto;background:var(--srf);border:1px solid var(--brd);border-radius:9px}
+table{border-collapse:collapse;width:100%;min-width:900px;font-size:12.5px}
+th{text-align:left;padding:9px 10px;font-size:10.5px;font-weight:700;color:var(--txS);text-transform:uppercase;letter-spacing:.04em;border-bottom:1px solid var(--brd);background:var(--srf);white-space:nowrap}
+td{padding:9px 10px;border-bottom:1px solid var(--brdL);white-space:nowrap;vertical-align:top}
+td.desc{white-space:normal;min-width:220px}
+tbody tr.clic{cursor:pointer}tbody tr.clic:hover{background:var(--bg)}
+.vacio{padding:40px;text-align:center;color:var(--txS)}
+
+.sem{display:inline-block;width:10px;height:10px;border-radius:50%;flex-shrink:0}
+.sem.verde{background:var(--grn)}.sem.amarillo{background:var(--wrn)}
+.sem.rojo{background:var(--red)}.sem.gris{background:var(--txM)}
+
+.md-fondo{position:fixed;inset:0;background:rgba(15,20,27,.55);z-index:30;display:flex;align-items:flex-start;justify-content:center;padding:calc(30px + env(safe-area-inset-top,0px)) 16px 30px;overflow-y:auto}
+.md{background:var(--srf);border-radius:12px;width:100%;max-width:860px;padding:22px 24px;box-shadow:0 24px 80px rgba(0,0,0,.3)}
+.md .md-cab{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:12px}
+.md h2{font-size:19px;font-weight:800;line-height:1.2}
+.md h3{font-size:12px;font-weight:700;color:var(--txS);text-transform:uppercase;letter-spacing:.04em;margin:18px 0 8px;padding-bottom:4px;border-bottom:1px solid var(--brdL)}
+.dos{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.tres{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+@media (max-width:640px){.dos,.tres{grid-template-columns:1fr}}
+dl.datos{display:grid;grid-template-columns:auto 1fr;gap:5px 14px;font-size:13px}
+dl.datos dt{color:var(--txS)}dl.datos dd{text-align:right;font-weight:600}
+.acc{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-top:16px}
+
+/* Hitos: la cadena de empaque, en orden */
+.hito{display:flex;gap:10px;align-items:flex-start;padding:9px 12px;border:1px solid var(--brd);border-radius:8px;margin-bottom:7px;background:var(--srf)}
+.hito .f{font-weight:800;white-space:nowrap}
+.hito .t{flex:1}
+.hito .d{font-size:11.5px;color:var(--txS);margin-top:2px}
+.hito.ok{border-color:rgba(22,163,74,.35);background:var(--grnL)}
+.hito.venc{border-color:rgba(220,38,38,.35);background:var(--redL)}
+.hito.cerca{border-color:rgba(217,119,6,.35);background:var(--wrnL)}
+
+/* Tareas */
+.fase{margin-top:14px}
+.fase>b{font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--txS)}
+.tar{display:flex;gap:9px;align-items:flex-start;padding:7px 10px;border-bottom:1px solid var(--brdL);font-size:12.5px}
+.tar:last-child{border-bottom:0}
+.tar .rol{font-size:11px;color:var(--txS)}
+.tar.hecha{opacity:.6}
+.tar.hecha .ti{text-decoration:line-through}
+.tar select{font-size:11.5px;padding:2px 6px;border:1px solid var(--brd);border-radius:5px;background:var(--srf);color:var(--txt)}
+
+.lin{background:var(--srf);border:1px solid var(--brd);border-radius:9px;padding:14px 16px;margin-bottom:10px}
+.lin.choque{border-color:rgba(220,38,38,.4)}
+.lin .cab{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:baseline}
+.lin .cab b{font-size:14px}
+.lin ul{list-style:none;margin-top:8px;font-size:12.5px}
+.lin li{padding:4px 0;border-top:1px solid var(--brdL);display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}
+
+.barras .b{display:grid;grid-template-columns:200px 1fr 110px;gap:10px;align-items:center;font-size:12.5px;padding:4px 0}
+.barras .t{height:10px;background:var(--brdL);border-radius:5px;overflow:hidden}
+.barras .t i{display:block;height:100%;background:var(--pri)}
+@media (max-width:640px){.barras .b{grid-template-columns:1fr}}
+
+.aviso-dato{font-size:11.5px;color:var(--txS);margin-top:4px;line-height:1.5}
+.nota{font-size:11.5px;color:var(--txS)}
+@media print{.side{display:none}.main{margin:0}.btn{display:none}.card{break-inside:avoid}}
+</style>
+<body>
+<div id="app"></div>
+<script>
+"use strict";
+/* Desarrollos e Innovaciones — seguimiento de proyectos de producto nuevo.
+
+   Sale del Comité del 20/11/2026. De los 18 proyectos ingresados en 2026 hubo
+   100 reprogramaciones y ningún desvío vino del desarrollo técnico: vinieron
+   de compra, arte, línea de envasado y definiciones comerciales.
+
+   Lo que esta pantalla hace distinto a la planilla:
+
+     · La fecha objetivo no se escribe: la calcula el servidor desde la
+       clasificación. Querer otra obliga a justificarla, y queda marcada como
+       excepción desde el día uno.
+     · El motivo de cada reprogramación sale de una lista cerrada, así que al
+       final del año se puede contestar qué nos atrasa.
+     · Las decisiones pendientes y los componentes compartidos son registros
+       propios: el molde de envase frenaba tres proyectos y aparecía como tres
+       problemas distintos.
+
+   El cálculo NO está acá: vive en server/lib/desarrollos-reglas.js y lo hace
+   el servidor. Esta pantalla recibe las fechas resueltas y las dibuja. Tener
+   la regla escrita dos veces es lo que hizo que, en otros módulos, la
+   pantalla y el correo dijeran cosas distintas del mismo dato. */
+
+const API="/api/desarrollos";
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const fd=d=>d?new Date(String(d).slice(0,10)+"T00:00").toLocaleDateString("es-UY",{day:"2-digit",month:"short",year:"2-digit"}):"—";
+const fdt=d=>d?new Date(d).toLocaleString("es-UY",{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"}):"—";
+const num=v=>v===null||v===undefined?"—":String(v);
+
+const NAV=[{k:"lista",l:"Proyectos",i:"📋"},{k:"linea",l:"Carga por línea",i:"🏭"},
+  {k:"resp",l:"Por responsable",i:"👥"},{k:"dec",l:"Decisiones",i:"⚖"},
+  {k:"comp",l:"Componentes compartidos",i:"🔗"},{k:"cumpl",l:"Cumplimiento",i:"🎯"},
+  {k:"hist",l:"Historial",i:"📜"},{k:"roles",l:"Roles",i:"⚙",admin:true},
+  {k:"guia",l:"Cómo se usa",i:"❓"}];
+
+let yo=null,PERMISOS=[],CAT=null,HOY="",pagina="lista";
+let proyectos=[],decisiones=[],componentes=[];
+const filtro={texto:"",estado:"activos",linea:"",tipo:"",semaforo:""};
+const puedeCargar=()=>PERMISOS.includes("cargar");
+const esAdmin=()=>PERMISOS.includes("administrar");
+
+async function api(ruta,opciones){
+  const r=await fetch(API+ruta,Object.assign({credentials:"same-origin",headers:{"Content-Type":"application/json"}},opciones||{}));
+  let d=null;try{d=await r.json();}catch(e){}
+  if(r.status===401){location.href="/?volver="+encodeURIComponent(location.pathname);throw new Error("La sesión venció");}
+  if(!r.ok||(d&&d.ok===false))throw new Error((d&&d.error)||("Error "+r.status));
+  return d;
+}
+
+/* ───────── Ayudas de presentación ───────── */
+
+const rolTitulo=c=>{const r=(CAT.roles||[]).find(x=>x.clave===c);return r?(r.persona||r.titulo):c;};
+const rolCorto=c=>{const r=(CAT.roles||[]).find(x=>x.clave===c);return r?(r.persona||r.titulo):c;};
+const listaRoles=cs=>(cs||[]).map(rolCorto).join(", ");
+
+/* El tipo y el origen juntos, que es lo que define el plazo. */
+function chipClasif(p){
+  if(!p.tipo)return '<span class="bg" style="background:var(--brdL);color:var(--txS)">sin clasificar</span>';
+  const col=p.tipo==="Complejo"?["var(--vioL)","var(--vio)"]:p.tipo==="Estandar"?["var(--priL)","var(--pri)"]:["var(--brdL)","var(--txS)"];
+  return '<span class="bg" style="background:'+col[0]+';color:'+col[1]+'">'+esc(p.tipo==="Estandar"?"Estándar":p.tipo)+
+    (p.origen?" · "+esc(p.origen):"")+'</span>'+
+    (p.maquila?' <span class="bg" style="background:var(--grnL);color:var(--grn)" title="El cliente proporciona el arte: se descuentan 2 meses y el hito de arte no aplica">maquila</span>':"");
+}
+
+function chipEstado(e){
+  const c={"Solicitud":["var(--wrnL)","var(--wrn)"],"Desarrollo":["var(--priL)","var(--pri)"],
+    "Lanzamiento":["var(--vioL)","var(--vio)"],"Cumplido":["var(--grnL)","var(--grn)"],
+    "En pausa":["var(--brdL)","var(--txS)"],"En carpeta":["var(--brdL)","var(--txS)"],
+    "Discontinuado":["var(--redL)","var(--red)"]}[e]||["var(--brdL)","var(--txS)"];
+  return '<span class="bg" style="background:'+c[0]+';color:'+c[1]+'">'+esc(e)+'</span>';
+}
+
+/* ───────── Shell ───────── */
+
+function render(){
+  if(!yo){$("#app").innerHTML='<div style="padding:40px;text-align:center;color:var(--txS)">Cargando…</div>';return;}
+  const nav=NAV.filter(n=>!n.admin||esAdmin()).map(n=>
+    '<button data-ir="'+n.k+'"'+(pagina===n.k?' aria-current="page"':'')+'>'+n.i+' '+esc(n.l)+'</button>').join("");
+  $("#app").innerHTML=
+    '<aside class="side"><div class="cab"><div class="marca">Vessena S.A.</div>'+
+      '<div class="tit">Desarrollos</div></div>'+
+      '<div class="yo"><b>'+esc(yo)+'</b>'+esc(PERMISOS.join(" · "))+'</div>'+
+      '<nav>'+nav+'</nav>'+
+      '<div class="pie"><a class="salir" href="/" style="text-decoration:none">← Volver al portal</a></div></aside>'+
+    '<main class="main" id="vista"></main>';
+  document.querySelectorAll("[data-ir]").forEach(b=>b.onclick=()=>{pagina=b.dataset.ir;render();});
+  ({lista:vLista,linea:vLinea,resp:vResp,dec:vDec,comp:vComp,cumpl:vCumpl,hist:vHist,roles:vRoles,guia:vGuia}[pagina]||vLista)();
+}
+
+function cerrarModal(){const m=$(".md-fondo");if(m)m.remove();}
+function modal(html){
+  cerrarModal();
+  const d=document.createElement("div");
+  d.className="md-fondo";
+  d.innerHTML='<div class="md">'+html+'</div>';
+  d.onclick=e=>{if(e.target===d)cerrarModal();};
+  document.body.appendChild(d);
+  return d;
+}
+function aviso(msg,tipo){
+  const c=tipo==="bad"?"bad":tipo==="ok"?"ok":"warn";
+  modal('<div class="ctx-help '+c+'" style="margin:0">'+esc(msg)+'</div>'+
+        '<div class="acc"><button class="btn" onclick="cerrarModal()">Entendido</button></div>');
+}
+
+/* ───────── Proyectos ───────── */
+
+async function cargarProyectos(){
+  const d=await api("/proyectos");
+  proyectos=d.proyectos;HOY=d.hoy;
+}
+
+function proyectosFiltrados(){
+  const t=filtro.texto.trim().toLowerCase();
+  return proyectos.filter(p=>{
+    if(t&&!((p.nombre||"")+" "+(p.marca||"")).toLowerCase().includes(t))return false;
+    if(filtro.estado==="activos"&&!CAT.estadosActivos.includes(p.estado))return false;
+    if(filtro.estado&&filtro.estado!=="activos"&&filtro.estado!=="todos"&&p.estado!==filtro.estado)return false;
+    if(filtro.linea&&p.linea!==filtro.linea)return false;
+    if(filtro.tipo&&p.tipo!==filtro.tipo)return false;
+    if(filtro.semaforo&&p.semaforo!==filtro.semaforo)return false;
+    return true;
+  }).sort((a,b)=>{
+    const fa=a.fecha_objetivo_actual||"9999",fb=b.fecha_objetivo_actual||"9999";
+    return fa.localeCompare(fb)||String(a.nombre).localeCompare(String(b.nombre));
+  });
+}
+
+function vLista(){
+  const act=proyectos.filter(p=>CAT.estadosActivos.includes(p.estado));
+  const k=c=>act.filter(p=>p.semaforo===c).length;
+  const enSolicitud=proyectos.filter(p=>p.estado==="Solicitud").length;
+  const lista=proyectosFiltrados();
+
+  $("#vista").innerHTML=
+    '<div class="fila-tit"><div><h1 class="pag">Proyectos de desarrollo</h1>'+
+      '<p class="pag-sub">La fecha objetivo la calcula la app desde la clasificación: tipo, origen y si el arte lo da el cliente. '+
+      'Los hitos se cuentan hacia atrás desde esa fecha, porque lo que manda el plazo es la cadena de empaque, no la complejidad técnica.</p></div>'+
+      (puedeCargar()?'<button class="btn" id="b-nuevo">+ Nuevo proyecto</button>':'')+'</div>'+
+    '<div class="kpis">'+
+      '<div class="kpi"><div class="v">'+act.length+'</div><div class="l">activos</div></div>'+
+      '<div class="kpi"><div class="v" style="color:var(--grn)">'+k("verde")+'</div><div class="l">en plazo</div></div>'+
+      '<div class="kpi"><div class="v" style="color:var(--wrn)">'+k("amarillo")+'</div><div class="l">por vencer o con decisión</div></div>'+
+      '<div class="kpi"><div class="v" style="color:var(--red)">'+k("rojo")+'</div><div class="l">con una fecha tope vencida</div></div>'+
+      '<div class="kpi"><div class="v">'+enSolicitud+'</div><div class="l">en solicitud, sin fecha</div></div>'+
+    '</div>'+
+    (enSolicitud?'<div class="ctx-help warn"><b>'+enSolicitud+'</b> proyecto'+(enSolicitud===1?"":"s")+
+      ' en Solicitud: les falta algo de la apertura, así que no tienen fecha y quedan fuera del tablero activo. '+
+      'Mientras Comercial no defina precio, costo objetivo y forecast, Calidad no sabe contra qué costo trabajar.</div>':"")+
+    '<div class="filtros">'+
+      '<input class="in" type="search" id="f-txt" placeholder="Buscar por nombre o marca…" value="'+esc(filtro.texto)+'">'+
+      '<select class="in" id="f-est"><option value="activos">Activos (Desarrollo y Lanzamiento)</option>'+
+        '<option value="todos">Todos los estados</option>'+
+        CAT.estados.map(e=>'<option value="'+esc(e)+'">'+esc(e)+'</option>').join("")+'</select>'+
+      '<select class="in" id="f-lin"><option value="">Todas las líneas</option>'+
+        CAT.lineas.map(l=>'<option value="'+esc(l.nombre)+'">'+esc(l.nombre)+'</option>').join("")+'</select>'+
+      '<select class="in" id="f-tip"><option value="">Todos los tipos</option>'+
+        CAT.tipos.map(t=>'<option value="'+esc(t)+'">'+esc(t==="Estandar"?"Estándar":t)+'</option>').join("")+'</select>'+
+      '<select class="in" id="f-sem"><option value="">Todo el semáforo</option>'+
+        '<option value="rojo">Rojo</option><option value="amarillo">Amarillo</option><option value="verde">Verde</option></select>'+
+      '<span class="conteo">'+lista.length+' proyecto'+(lista.length===1?"":"s")+'</span>'+
+    '</div>'+
+    (lista.length?'<div class="tabla"><table><thead><tr>'+
+      '<th></th><th>Proyecto</th><th>Clasificación</th><th>Línea</th>'+
+      '<th>Fecha objetivo</th><th>Próximo hito</th><th>Estado</th></tr></thead><tbody>'+
+      lista.map(p=>filaProyecto(p)).join("")+'</tbody></table></div>'
+      :'<div class="tabla"><div class="vacio">No hay proyectos con ese filtro.</div></div>');
+
+  $("#f-est").value=filtro.estado;$("#f-lin").value=filtro.linea;
+  $("#f-tip").value=filtro.tipo;$("#f-sem").value=filtro.semaforo;
+  $("#f-txt").oninput=e=>{filtro.texto=e.target.value;vLista();$("#f-txt").focus();};
+  $("#f-est").onchange=e=>{filtro.estado=e.target.value;vLista();};
+  $("#f-lin").onchange=e=>{filtro.linea=e.target.value;vLista();};
+  $("#f-tip").onchange=e=>{filtro.tipo=e.target.value;vLista();};
+  $("#f-sem").onchange=e=>{filtro.semaforo=e.target.value;vLista();};
+  if($("#b-nuevo"))$("#b-nuevo").onclick=()=>formAlta();
+  document.querySelectorAll("tr[data-p]").forEach(tr=>tr.onclick=()=>abrirFicha(Number(tr.dataset.p)));
+}
+
+function filaProyecto(p){
+  const obj=p.fecha_objetivo_actual;
+  const movida=p.fecha_objetivo&&obj&&p.fecha_objetivo!==obj;
+  const ph=p.proximo_hito;
+  const dias=p.dias_restantes;
+  return '<tr class="clic" data-p="'+p.id+'">'+
+    '<td><span class="sem '+p.semaforo+'" title="'+esc((p.porque||[]).join(" · ")||"Dentro de plazo")+'"></span></td>'+
+    '<td class="desc"><b>'+esc(p.nombre)+'</b>'+(p.marca?'<div class="nota">'+esc(p.marca)+'</div>':"")+'</td>'+
+    '<td>'+chipClasif(p)+(p.plazo_meses?'<div class="nota">'+p.plazo_meses+' meses</div>':"")+'</td>'+
+    '<td>'+esc(p.linea||"—")+
+      (p.aviso_linea&&p.aviso_linea.toca?'<div class="nota" style="color:var(--wrn)">avisar a Planificación</div>':"")+'</td>'+
+    '<td>'+(obj?'<b>'+fd(obj)+'</b>':"—")+
+      (movida?'<div class="nota" title="La original, contra la que se mide el cumplimiento">era '+fd(p.fecha_objetivo)+'</div>':"")+
+      (dias!==null&&obj?'<div class="nota"'+(dias<0?' style="color:var(--red)"':'')+'>'+
+        (dias<0?Math.abs(dias)+" días pasada":dias+" días")+'</div>':"")+'</td>'+
+    '<td class="desc">'+(ph?esc(ph.titulo)+'<div class="nota"'+(ph.dias<0?' style="color:var(--red)"':'')+'>'+
+        fd(ph.fecha)+" · "+(ph.dias<0?Math.abs(ph.dias)+" días pasado":"en "+ph.dias+" días")+'</div>':'<span class="nota">—</span>')+'</td>'+
+    '<td>'+chipEstado(p.estado)+
+      (p.tareas_total?'<div class="nota">'+(p.tareas_total-p.tareas_pendientes)+"/"+p.tareas_total+' entregables</div>':"")+'</td>'+
+  '</tr>';
+}
+
+/* ───────── Alta, con el asistente de clasificación ───────── */
+
+function formAlta(){
+  const d=modal(
+    '<div class="md-cab"><div><h2>Nuevo proyecto</h2>'+
+      '<p class="nota">La clasificación define el plazo y con él la fecha objetivo. Se clasifica por lo que el proyecto exige, no por el producto.</p></div>'+
+      '<button class="btn g" onclick="cerrarModal()">Cerrar</button></div>'+
+    '<h3>1 · Qué exige el proyecto</h3>'+
+    '<div class="card" style="margin:0 0 12px;padding:12px 14px">'+
+      '<label class="chk" style="display:block;margin-bottom:7px"><input type="radio" name="q" value="Complejo"> '+
+        '<b>La fórmula se crea desde cero</b><div class="aviso-dato">Arrastra estabilidad, molde de envase o tapa, arte y equipamiento. → <b>Complejo</b></div></label>'+
+      '<label class="chk" style="display:block;margin-bottom:7px"><input type="radio" name="q" value="Estandar"> '+
+        '<b>Lo fabrica un tercero, o varía el activo de una fórmula existente</b><div class="aviso-dato">Si varía el activo requiere nueva estabilidad. → <b>Estándar</b></div></label>'+
+      '<label class="chk" style="display:block"><input type="radio" name="q" value="Simple"> '+
+        '<b>Solo cambia el arte, el color o la esencia</b><div class="aviso-dato">También la maquila para marcas de terceros y los importados donde solo cambia la presentación. → <b>Simple</b></div></label>'+
+      '<div class="aviso-dato" style="margin-top:9px;border-top:1px solid var(--brdL);padding-top:8px">'+
+        '<b>La línea divisoria:</b> si se toca el activo lleva estabilidad y es Estándar. Si solo cambia color, esencia o arte, es Simple.</div>'+
+    '</div>'+
+    '<div id="sub-activo" hidden><label class="chk" style="margin-bottom:10px">'+
+      '<input type="checkbox" id="f-activo"> Varía el activo de la fórmula (lleva estabilidad)</label></div>'+
+    '<h3>2 · Datos del proyecto</h3>'+
+    '<div class="dos">'+
+      '<label class="fd"><span>Nombre</span><input class="in" id="f-nom" placeholder="ej: Cristal Multiuso 750 ml"></label>'+
+      '<label class="fd"><span>Marca</span><input class="in" id="f-mar" placeholder="ej: Cristal"></label>'+
+    '</div>'+
+    '<div class="tres">'+
+      '<label class="fd"><span>Origen</span><select class="in" id="f-ori">'+
+        '<option value="">—</option><option value="local">Local</option><option value="importado">Importado</option></select></label>'+
+      '<label class="fd"><span>Fecha de ingreso</span><input class="in" type="date" id="f-ing"></label>'+
+      '<label class="fd"><span>Línea de envasado</span><select class="in" id="f-lin2"><option value="">—</option>'+
+        CAT.lineas.map(l=>'<option value="'+esc(l.nombre)+'">'+esc(l.nombre)+(l.exigida?" (exigida)":"")+'</option>').join("")+
+        '</select></label>'+
+    '</div>'+
+    '<label class="chk" style="margin-bottom:12px"><input type="checkbox" id="f-maq"> '+
+      'El arte lo proporciona el cliente (maquila) <span class="nota">— se descuentan 2 meses y el hito de arte no aplica</span></label>'+
+    '<h3>3 · Lo que define Comercial</h3>'+
+    '<div class="ctx-help" style="margin-bottom:10px">Sin esto el proyecto no recibe fecha y queda en Solicitud. '+
+      'En 2026 cuatro proyectos avanzaron hasta sensoriales sin precio definido, porque Calidad no sabía contra qué costo trabajaba.</div>'+
+    '<div class="tres">'+
+      '<label class="fd"><span>Posicionamiento de precio</span><input class="in" id="f-pre"></label>'+
+      '<label class="fd"><span>Costo objetivo</span><input class="in" id="f-cos"></label>'+
+      '<label class="fd"><span>Forecast</span><input class="in" id="f-for"></label>'+
+    '</div>'+
+    '<h3>4 · Fecha objetivo</h3>'+
+    '<div id="calc" class="ctx-help">Elegí tipo, origen y fecha de ingreso y te muestro la fecha que sale del cálculo.</div>'+
+    '<label class="chk" style="margin-bottom:8px"><input type="checkbox" id="f-exc"> Necesito otra fecha</label>'+
+    '<div id="exc-campos" hidden><div class="dos">'+
+      '<label class="fd"><span>Fecha pedida</span><input class="in" type="date" id="f-fped"></label>'+
+      '<label class="fd"><span>Justificación (obligatoria)</span><input class="in" id="f-fjus" placeholder="Por qué esta fecha y no la calculada"></label>'+
+    '</div><div class="aviso-dato">Queda registrada como excepción desde el día uno. No se prohíbe: se ve.</div></div>'+
+    '<label class="fd"><span>Notas</span><textarea class="in" id="f-not"></textarea></label>'+
+    '<div class="acc"><button class="btn g" onclick="cerrarModal()">Cancelar</button>'+
+      '<button class="btn" id="b-crear">Crear proyecto</button></div>');
+
+  let tipo="";
+  const recalc=async()=>{
+    const ori=$("#f-ori").value,ing=$("#f-ing").value,maq=$("#f-maq").checked;
+    if(!tipo||!ori||!ing){$("#calc").className="ctx-help";
+      $("#calc").textContent="Elegí tipo, origen y fecha de ingreso y te muestro la fecha que sale del cálculo.";return;}
+    try{
+      const r=await api("/simular",{method:"POST",body:JSON.stringify({tipo,origen:ori,maquila:maq,fecha_ingreso:ing})});
+      $("#calc").className="ctx-help ok";
+      $("#calc").innerHTML='<b>'+fd(r.fecha_objetivo)+'</b> — '+r.plazo_meses+' meses desde el ingreso.'+
+        (maq?' Ya descontados los 2 meses de arte por maquila.':'')+
+        '<div class="aviso-dato" style="color:inherit;margin-top:6px">'+
+        r.hitos.map(h=>esc(h.titulo)+": <b>"+fd(h.fecha)+"</b>").join(" · ")+'</div>';
+      if(!$("#f-fped").value)$("#f-fped").value=r.fecha_objetivo;
+    }catch(e){$("#calc").className="ctx-help bad";$("#calc").textContent=e.message;}
+  };
+
+  d.querySelectorAll('input[name=q]').forEach(r=>r.onchange=()=>{
+    tipo=r.value;
+    $("#sub-activo").hidden=tipo!=="Estandar";
+    recalc();
+  });
+  ["f-ori","f-ing"].forEach(id=>$("#"+id).onchange=recalc);
+  $("#f-maq").onchange=recalc;
+  $("#f-exc").onchange=e=>{$("#exc-campos").hidden=!e.target.checked;};
+
+  $("#b-crear").onclick=async()=>{
+    const cuerpo={
+      nombre:$("#f-nom").value,marca:$("#f-mar").value,tipo:tipo||null,
+      origen:$("#f-ori").value||null,maquila:$("#f-maq").checked,
+      varia_activo:$("#f-activo")?$("#f-activo").checked:false,
+      fecha_ingreso:$("#f-ing").value||null,linea:$("#f-lin2").value||null,
+      precio_posicion:$("#f-pre").value,costo_objetivo:$("#f-cos").value,
+      forecast:$("#f-for").value,notas:$("#f-not").value,
+    };
+    if($("#f-exc").checked){cuerpo.fecha_objetivo_pedida=$("#f-fped").value;cuerpo.excepcion_motivo=$("#f-fjus").value;}
+    try{
+      const r=await api("/proyectos",{method:"POST",body:JSON.stringify(cuerpo)});
+      await cargarProyectos();
+      cerrarModal();
+      if(r.falta&&r.falta.length){
+        aviso("El proyecto quedó en Solicitud, sin fecha: todavía falta "+r.falta.join(", ")+
+              ". Cuando lo completes, abrilo desde su ficha.","warn");
+      }else{render();}
+      if(!(r.falta&&r.falta.length))render();
+    }catch(e){aviso(e.message,"bad");}
+  };
+}
+
+/* ───────── Ficha del proyecto ───────── */
+
+async function abrirFicha(id){
+  let d;
+  try{d=await api("/proyectos/"+id);}catch(e){return aviso(e.message,"bad");}
+  const p=d.proyecto,hoy=d.hoy;
+  const porFase={};
+  d.tareas.forEach(t=>{(porFase[t.fase]=porFase[t.fase]||[]).push(t);});
+
+  const hitosHtml=p.hitos.length?p.hitos.map(h=>{
+    const dias=h.fecha?Math.round((Date.parse(h.fecha+"T00:00:00Z")-Date.parse(hoy+"T00:00:00Z"))/86400000):null;
+    const cls=h.cumplido?"ok":(dias!==null&&dias<0?(h.soloAviso?"cerca":"venc"):(dias!==null&&dias<=30?"cerca":""));
+    return '<div class="hito '+cls+'"><div class="f">'+fd(h.fecha)+'</div><div class="t">'+
+      '<b>'+esc(h.titulo)+'</b>'+(h.cumplido?' <span class="bg" style="background:var(--grnL);color:var(--grn)">cumplido</span>':"")+
+      '<div class="d">'+esc(h.detalle)+(dias!==null&&!h.cumplido?" · "+(dias<0?Math.abs(dias)+" días pasado":"en "+dias+" días"):"")+
+      (h.soloAviso?' · <i>aviso, no vencimiento: pasada esta fecha cada día de demora corre el lanzamiento</i>':"")+'</div></div></div>';
+  }).join(""):'<div class="nota">Sin fecha objetivo todavía: los hitos se cuentan hacia atrás desde ella.</div>';
+
+  const tareasHtml=CAT.fases.filter(f=>porFase[f]).map(f=>
+    '<div class="fase"><b>'+esc(f)+'</b>'+porFase[f].map(t=>
+      '<div class="tar'+(t.estado==="hecha"?" hecha":"")+'">'+
+        '<div style="flex:1"><span class="ti">'+esc(t.titulo)+'</span>'+
+          '<div class="rol">R: '+esc(listaRoles(t.responsables)||"—")+
+          ((t.aprobadores||[]).length?' · A: '+esc(listaRoles(t.aprobadores)):"")+
+          (t.fecha_hecha?' · hecho '+fd(t.fecha_hecha):"")+'</div></div>'+
+        (puedeCargar()?'<select data-t="'+t.id+'">'+
+          ['pendiente','hecha','no_aplica'].map(e=>'<option value="'+e+'"'+(t.estado===e?" selected":"")+'>'+
+            {pendiente:"Pendiente",hecha:"Hecha",no_aplica:"No aplica"}[e]+'</option>').join("")+'</select>'
+          :'<span class="nota">'+{pendiente:"Pendiente",hecha:"Hecha",no_aplica:"No aplica"}[t.estado]+'</span>')+
+      '</div>').join("")+'</div>').join("");
+
+  const obj=p.fecha_objetivo_actual;
+  const movida=p.fecha_objetivo&&obj&&p.fecha_objetivo!==obj;
+
+  modal(
+    '<div class="md-cab"><div><h2>'+esc(p.nombre)+'</h2>'+
+      '<div class="nota">'+esc(p.marca||"sin marca")+' · '+esc(p.linea||"sin línea")+'</div>'+
+      '<div style="margin-top:6px">'+chipClasif(p)+" "+chipEstado(p.estado)+'</div></div>'+
+      '<button class="btn g" onclick="cerrarModal()">Cerrar</button></div>'+
+
+    (p.porque&&p.porque.length?'<div class="ctx-help '+(p.semaforo==="rojo"?"bad":"warn")+'">'+
+      '<b>'+(p.semaforo==="rojo"?"En rojo":"En amarillo")+':</b> '+esc(p.porque.join(" · "))+'</div>':"")+
+    (p.falta_para_abrir.length?'<div class="ctx-help warn"><b>En Solicitud.</b> Falta: '+
+      esc(p.falta_para_abrir.join(", "))+'. Sin eso no recibe fecha ni entra al tablero activo.'+
+      (puedeCargar()?' <button class="btn sm" id="b-abrir" style="margin-left:6px">Completar y abrir</button>':"")+'</div>':"")+
+    (p.excepcion_motivo?'<div class="ctx-help warn"><b>Excepción desde el inicio:</b> la fecha no es la que salió del cálculo. '+
+      esc(p.excepcion_motivo)+'</div>':"")+
+
+    '<div class="dos">'+
+      '<div><h3>Fechas</h3><dl class="datos">'+
+        '<dt>Ingreso</dt><dd>'+fd(p.fecha_ingreso)+'</dd>'+
+        '<dt>Plazo del tipo</dt><dd>'+(p.plazo_meses?p.plazo_meses+" meses":"—")+'</dd>'+
+        '<dt>Objetivo original</dt><dd>'+fd(p.fecha_objetivo)+'</dd>'+
+        '<dt>Objetivo vigente</dt><dd'+(movida?' style="color:var(--wrn)"':'')+'>'+fd(obj)+'</dd>'+
+        (p.fecha_lanzamiento?'<dt>Lanzado</dt><dd>'+fd(p.fecha_lanzamiento)+'</dd>':"")+
+        '<dt>Reprogramaciones</dt><dd>'+d.reprogramaciones.length+'</dd>'+
+      '</dl></div>'+
+      '<div><h3>Lo que definió Comercial</h3><dl class="datos">'+
+        '<dt>Precio</dt><dd>'+esc(p.precio_posicion||"—")+'</dd>'+
+        '<dt>Costo objetivo</dt><dd>'+esc(p.costo_objetivo||"—")+'</dd>'+
+        '<dt>Forecast</dt><dd>'+esc(p.forecast||"—")+'</dd>'+
+      '</dl>'+
+      (p.aviso_linea?'<div class="aviso-dato" style="margin-top:8px">Línea exigida: avisar a Planificación desde el <b>'+
+        fd(p.aviso_linea.desde)+'</b>'+(p.aviso_linea.toca?' — <b style="color:var(--wrn)">ya toca</b>':"")+'</div>':"")+
+      '</div>'+
+    '</div>'+
+
+    '<h3>Hitos del empaque</h3>'+hitosHtml+
+
+    (p.decisiones.length?'<h3>Decisiones que lo traban</h3>'+p.decisiones.map(x=>
+      '<div class="tar"><div style="flex:1">'+esc(x.que)+'<div class="rol">'+esc(x.tipo)+' · tope '+fd(x.fecha_tope)+'</div></div>'+
+      '<span class="bg" style="background:'+(x.estado==="pendiente"?"var(--wrnL);color:var(--wrn)":"var(--grnL);color:var(--grn)")+'">'+esc(x.estado)+'</span></div>').join(""):"")+
+
+    (p.componentes.length?'<h3>Componentes compartidos</h3>'+p.componentes.map(c=>
+      '<div class="tar"><div style="flex:1">'+esc(c.nombre)+'</div><span class="nota">'+esc(c.estado)+'</span></div>').join(""):"")+
+
+    (tareasHtml?'<h3>Entregables</h3>'+tareasHtml:"")+
+
+    (d.reprogramaciones.length?'<h3>Reprogramaciones</h3>'+d.reprogramaciones.map(r=>
+      '<div class="tar"><div style="flex:1">'+fd(r.fecha_anterior)+' → <b>'+fd(r.fecha_nueva)+'</b>'+
+      '<div class="rol">'+esc(r.motivo)+(r.detalle?" · "+esc(r.detalle):"")+' · '+esc(r.usuario||"")+'</div></div>'+
+      '<span class="nota">'+(r.dias>0?"+":"")+num(r.dias)+' días</span></div>').join(""):"")+
+
+    '<h3>Actividad</h3>'+
+    (d.actividad.length?d.actividad.slice(0,12).map(a=>
+      '<div class="tar"><div style="flex:1">'+esc(a.accion)+(a.detalle?': '+esc(a.detalle):"")+
+      '<div class="rol">'+esc(a.usuario||"")+' · '+fdt(a.creado_en)+'</div></div></div>').join("")
+      :'<div class="nota">Sin movimientos.</div>')+
+
+    '<div class="acc">'+
+      (puedeCargar()?'<button class="btn g" id="b-edit">Editar datos</button>':"")+
+      (puedeCargar()&&obj?'<button class="btn g" id="b-reprog">Reprogramar</button>':"")+
+      (puedeCargar()?'<button class="btn g" id="b-estado">Cambiar estado</button>':"")+
+      '<button class="btn" onclick="cerrarModal()">Cerrar</button></div>');
+
+  document.querySelectorAll("select[data-t]").forEach(s=>s.onchange=async()=>{
+    try{await api("/tareas/"+s.dataset.t,{method:"PATCH",body:JSON.stringify({estado:s.value})});
+      await cargarProyectos();abrirFicha(id);}catch(e){aviso(e.message,"bad");}
+  });
+  if($("#b-abrir"))$("#b-abrir").onclick=()=>formEditar(p,true);
+  if($("#b-edit"))$("#b-edit").onclick=()=>formEditar(p,false);
+  if($("#b-reprog"))$("#b-reprog").onclick=()=>formReprogramar(p);
+  if($("#b-estado"))$("#b-estado").onclick=()=>formEstado(p);
+}
+
+function formEditar(p,abrir){
+  modal('<div class="md-cab"><div><h2>'+(abrir?"Completar la apertura":"Editar")+'</h2>'+
+      '<div class="nota">'+esc(p.nombre)+'</div></div>'+
+      '<button class="btn g" onclick="cerrarModal()">Cerrar</button></div>'+
+    '<div class="dos">'+
+      '<label class="fd"><span>Nombre</span><input class="in" id="e-nom" value="'+esc(p.nombre)+'"></label>'+
+      '<label class="fd"><span>Marca</span><input class="in" id="e-mar" value="'+esc(p.marca||"")+'"></label>'+
+    '</div>'+
+    '<div class="tres">'+
+      '<label class="fd"><span>Tipo</span><select class="in" id="e-tip"><option value="">—</option>'+
+        CAT.tipos.map(t=>'<option value="'+esc(t)+'"'+(p.tipo===t?" selected":"")+'>'+esc(t==="Estandar"?"Estándar":t)+'</option>').join("")+'</select></label>'+
+      '<label class="fd"><span>Origen</span><select class="in" id="e-ori"><option value="">—</option>'+
+        '<option value="local"'+(p.origen==="local"?" selected":"")+'>Local</option>'+
+        '<option value="importado"'+(p.origen==="importado"?" selected":"")+'>Importado</option></select></label>'+
+      '<label class="fd"><span>Fecha de ingreso</span><input class="in" type="date" id="e-ing" value="'+esc(p.fecha_ingreso||"")+'"></label>'+
+    '</div>'+
+    '<label class="fd"><span>Línea de envasado</span><select class="in" id="e-lin"><option value="">—</option>'+
+      CAT.lineas.map(l=>'<option value="'+esc(l.nombre)+'"'+(p.linea===l.nombre?" selected":"")+'>'+esc(l.nombre)+(l.exigida?" (exigida)":"")+'</option>').join("")+'</select></label>'+
+    '<label class="chk" style="margin-bottom:6px"><input type="checkbox" id="e-maq"'+(p.maquila?" checked":"")+'> El arte lo da el cliente (maquila)</label><br>'+
+    '<label class="chk" style="margin-bottom:12px"><input type="checkbox" id="e-act"'+(p.varia_activo?" checked":"")+'> Varía el activo (lleva estabilidad)</label>'+
+    '<div class="tres">'+
+      '<label class="fd"><span>Posicionamiento de precio</span><input class="in" id="e-pre" value="'+esc(p.precio_posicion||"")+'"></label>'+
+      '<label class="fd"><span>Costo objetivo</span><input class="in" id="e-cos" value="'+esc(p.costo_objetivo||"")+'"></label>'+
+      '<label class="fd"><span>Forecast</span><input class="in" id="e-for" value="'+esc(p.forecast||"")+'"></label>'+
+    '</div>'+
+    '<label class="fd"><span>Notas</span><textarea class="in" id="e-not">'+esc(p.notas||"")+'</textarea></label>'+
+    '<div class="aviso-dato">La fecha objetivo no se edita acá. Si cambia la clasificación de un proyecto que todavía no fue reprogramado, se recalcula sola; si ya se movió, se mueve desde <b>Reprogramar</b>, con motivo.</div>'+
+    '<div class="acc"><button class="btn g" onclick="cerrarModal()">Cancelar</button>'+
+      '<button class="btn" id="b-guardar">'+(abrir?"Guardar y abrir":"Guardar")+'</button></div>');
+
+  $("#b-guardar").onclick=async()=>{
+    const cuerpo={nombre:$("#e-nom").value,marca:$("#e-mar").value,tipo:$("#e-tip").value||null,
+      origen:$("#e-ori").value||null,maquila:$("#e-maq").checked,varia_activo:$("#e-act").checked,
+      fecha_ingreso:$("#e-ing").value||null,linea:$("#e-lin").value||null,
+      precio_posicion:$("#e-pre").value,costo_objetivo:$("#e-cos").value,
+      forecast:$("#e-for").value,notas:$("#e-not").value};
+    try{
+      const r=await api("/proyectos/"+p.id,{method:"PUT",body:JSON.stringify(cuerpo)});
+      if(abrir)await api("/proyectos/"+p.id+"/abrir",{method:"POST",body:"{}"});
+      await cargarProyectos();
+      cerrarModal();
+      if(r.aviso)aviso(r.aviso,"warn");else abrirFicha(p.id);
+    }catch(e){aviso(e.message,"bad");}
+  };
+}
+
+function formReprogramar(p){
+  modal('<div class="md-cab"><div><h2>Reprogramar</h2>'+
+      '<div class="nota">'+esc(p.nombre)+' · vigente '+fd(p.fecha_objetivo_actual||p.fecha_objetivo)+'</div></div>'+
+      '<button class="btn g" onclick="cerrarModal()">Cerrar</button></div>'+
+    '<div class="ctx-help">El motivo sale de una lista cerrada a propósito. Con texto libre, las 100 reprogramaciones '+
+      'de 2026 no se pudieron agrupar por causa, que era justamente la pregunta: ¿qué nos atrasa?</div>'+
+    '<div class="dos">'+
+      '<label class="fd"><span>Nueva fecha objetivo</span><input class="in" type="date" id="r-f"></label>'+
+      '<label class="fd"><span>Motivo</span><select class="in" id="r-m"><option value="">Elegí el motivo…</option>'+
+        CAT.motivos.map(m=>'<option value="'+esc(m)+'">'+esc(m)+'</option>').join("")+'</select></label>'+
+    '</div>'+
+    '<label class="fd"><span>Detalle (opcional)</span><input class="in" id="r-d" placeholder="Lo que no entra en el motivo"></label>'+
+    '<div class="acc"><button class="btn g" onclick="cerrarModal()">Cancelar</button>'+
+      '<button class="btn" id="b-rep">Reprogramar</button></div>');
+  $("#b-rep").onclick=async()=>{
+    try{
+      await api("/proyectos/"+p.id+"/reprogramar",{method:"POST",
+        body:JSON.stringify({fecha_nueva:$("#r-f").value,motivo:$("#r-m").value,detalle:$("#r-d").value})});
+      await cargarProyectos();cerrarModal();abrirFicha(p.id);
+    }catch(e){aviso(e.message,"bad");}
+  };
+}
+
+function formEstado(p){
+  modal('<div class="md-cab"><div><h2>Cambiar estado</h2><div class="nota">'+esc(p.nombre)+'</div></div>'+
+      '<button class="btn g" onclick="cerrarModal()">Cerrar</button></div>'+
+    '<label class="fd"><span>Estado</span><select class="in" id="s-e">'+
+      CAT.estados.map(e=>'<option value="'+esc(e)+'"'+(p.estado===e?" selected":"")+'>'+esc(e)+'</option>').join("")+'</select></label>'+
+    '<label class="fd" id="s-lanz-w"><span>Fecha real de lanzamiento</span>'+
+      '<input class="in" type="date" id="s-lanz" value="'+esc(p.fecha_lanzamiento||"")+'">'+
+      '<div class="aviso-dato">Es contra esta fecha que se mide el desvío, no contra la objetivo vigente.</div></label>'+
+    '<div class="acc"><button class="btn g" onclick="cerrarModal()">Cancelar</button>'+
+      '<button class="btn" id="b-est">Guardar</button></div>');
+  const ver=()=>{$("#s-lanz-w").hidden=$("#s-e").value!=="Cumplido";};
+  $("#s-e").onchange=ver;ver();
+  $("#b-est").onclick=async()=>{
+    try{
+      await api("/proyectos/"+p.id+"/estado",{method:"POST",
+        body:JSON.stringify({estado:$("#s-e").value,fecha_lanzamiento:$("#s-lanz").value})});
+      await cargarProyectos();cerrarModal();abrirFicha(p.id);
+    }catch(e){aviso(e.message,"bad");}
+  };
+}
+
+/* ───────── Carga por línea ───────── */
+
+async function vLinea(){
+  $("#vista").innerHTML='<h1 class="pag">Carga por línea de envasado</h1><p class="pag-sub">Cargando…</p>';
+  let d;try{d=await api("/carga-linea");}catch(e){return aviso(e.message,"bad");}
+  const choques=d.lineas.filter(l=>l.conflictos.length);
+  $("#vista").innerHTML=
+    '<h1 class="pag">Carga por línea de envasado</h1>'+
+    '<p class="pag-sub">Tres de los cuatro proyectos lanzados en 2026 se atrasaron por disponibilidad de línea, no por el producto. '+
+      'Dos lanzamientos de la misma línea en el mismo mes es un choque. En las líneas <b>exigidas</b>, Planificación necesita la fecha '+
+      'probable con '+CAT.mesesAvisoLinea+' meses de anticipación; si hay que decidir cuál va primero, la prioridad la define Comercial.</p>'+
+    (choques.length?'<div class="ctx-help bad"><b>'+choques.length+' línea'+(choques.length===1?"":"s")+' con choque:</b> '+
+      choques.map(l=>esc(l.nombre)+" ("+l.conflictos.map(c=>c.mes).join(", ")+")").join(" · ")+'</div>'
+      :'<div class="ctx-help ok">Ninguna línea tiene dos lanzamientos en el mismo mes.</div>')+
+    d.lineas.map(l=>
+      '<div class="lin'+(l.conflictos.length?" choque":"")+'">'+
+        '<div class="cab"><b>'+esc(l.nombre)+'</b>'+
+          '<span class="nota">'+(l.exigida?'<span class="bg" style="background:var(--wrnL);color:var(--wrn)">exigida</span> ':"")+
+          l.proyectos.length+' proyecto'+(l.proyectos.length===1?"":"s")+
+          (l.que?' · '+esc(l.que):"")+'</span></div>'+
+        (l.nota?'<div class="aviso-dato">'+esc(l.nota)+'</div>':"")+
+        (l.conflictos.length?'<div class="aviso-dato" style="color:var(--red)">Choque: '+
+          l.conflictos.map(c=>esc(c.mes)+" → "+esc(c.nombres.join(", "))).join(" · ")+'</div>':"")+
+        (l.proyectos.length?'<ul>'+l.proyectos.map(p=>
+          '<li><span>'+esc(p.nombre)+(p.marca?' <span class="nota">'+esc(p.marca)+'</span>':"")+'</span>'+
+          '<span>'+fd(p.fecha)+(p.aviso&&p.aviso.toca?' <span class="bg" style="background:var(--wrnL);color:var(--wrn)">avisar a Planificación</span>':"")+'</span></li>').join("")+'</ul>':"")+
+      '</div>').join("");
+}
+
+/* ───────── Por responsable ───────── */
+
+async function vResp(){
+  $("#vista").innerHTML='<h1 class="pag">Pendientes por responsable</h1><p class="pag-sub">Cargando…</p>';
+  let d;try{d=await api("/por-responsable");}catch(e){return aviso(e.message,"bad");}
+  $("#vista").innerHTML=
+    '<div class="fila-tit"><div><h1 class="pag">Pendientes por responsable</h1>'+
+      '<p class="pag-sub">Para repartir antes de la reunión quincenal. <b>R</b> es ejecutar, <b>A</b> es aprobar para que el proyecto avance: '+
+      'cada aprobación es un punto donde el proyecto se detiene si la respuesta demora.</p></div>'+
+      '<button class="btn g" onclick="window.print()">Imprimir</button></div>'+
+    (d.decisiones.length?'<div class="ctx-help warn"><b>'+d.decisiones.length+' decisión'+(d.decisiones.length===1?"":"es")+
+      ' sin tomar</b> — '+d.decisiones.filter(x=>x.vencida).length+' con la fecha tope pasada. Están en la pantalla Decisiones.</div>':"")+
+    d.roles.map(r=>{
+      const total=r.ejecuta.length+r.aprueba.length;
+      return '<div class="card"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:baseline">'+
+        '<b style="font-size:15px">'+esc(r.persona||r.titulo)+'</b>'+
+        '<span class="nota">'+esc(r.titulo)+' · '+total+' pendiente'+(total===1?"":"s")+'</span></div>'+
+        (total?
+          (r.ejecuta.length?'<h3 style="margin-top:12px">Ejecuta ('+r.ejecuta.length+')</h3>'+
+            r.ejecuta.map(t=>'<div class="tar"><div style="flex:1">'+esc(t.titulo)+
+              '<div class="rol">'+esc(t.proyecto)+' · '+esc(t.fase)+'</div></div>'+
+              '<span class="nota">'+fd(t.fecha)+'</span></div>').join(""):"")+
+          (r.aprueba.length?'<h3 style="margin-top:12px">Aprueba ('+r.aprueba.length+')</h3>'+
+            r.aprueba.map(t=>'<div class="tar"><div style="flex:1">'+esc(t.titulo)+
+              '<div class="rol">'+esc(t.proyecto)+' · '+esc(t.fase)+'</div></div>'+
+              '<span class="nota">'+fd(t.fecha)+'</span></div>').join(""):"")
+          :'<div class="nota" style="margin-top:8px">Sin pendientes.</div>')+
+      '</div>';
+    }).join("");
+}
+
+/* ───────── Decisiones ───────── */
+
+async function vDec(){
+  $("#vista").innerHTML='<h1 class="pag">Decisiones</h1><p class="pag-sub">Cargando…</p>';
+  let d;try{d=await api("/decisiones");}catch(e){return aviso(e.message,"bad");}
+  decisiones=d.decisiones;
+  const pend=decisiones.filter(x=>x.estado==="pendiente");
+  const venc=pend.filter(x=>x.vencida);
+  $("#vista").innerHTML=
+    '<div class="fila-tit"><div><h1 class="pag">Decisiones</h1>'+
+      '<p class="pag-sub">Los atrasos no vienen solo de trabajo sin hacer sino de decisiones sin tomar. '+
+      'Toda decisión pendiente necesita fecha tope: sin fecha no se decide, se arrastra de reunión en reunión. '+
+      'Una que pasa su fecha tope escala al Comité Gerencial en la reunión siguiente.</p></div>'+
+      (puedeCargar()?'<button class="btn" id="b-dec">+ Nueva decisión</button>':"")+'</div>'+
+    (venc.length?'<div class="ctx-help bad"><b>'+venc.length+' decisión'+(venc.length===1?"":"es")+
+      ' con la fecha tope pasada.</b> Escalan al Comité Gerencial.</div>':"")+
+    (decisiones.length?'<div class="tabla"><table><thead><tr>'+
+      '<th>Qué hay que decidir</th><th>Tipo</th><th>Quién decide</th><th>Proyectos que traba</th>'+
+      '<th>Pendiente desde</th><th>Fecha tope</th><th></th></tr></thead><tbody>'+
+      decisiones.map(x=>
+        '<tr'+(x.vencida?' style="background:var(--redL)"':'')+'>'+
+        '<td class="desc"><b>'+esc(x.que)+'</b>'+(x.resultado?'<div class="nota">'+esc(x.resultado)+'</div>':"")+'</td>'+
+        '<td class="desc">'+esc(x.tipo)+'</td>'+
+        '<td class="desc">'+esc(x.quien_decide)+'</td>'+
+        '<td class="desc">'+(x.proyectos.length?x.proyectos.map(p=>esc(p.nombre)).join(" · "):'<span class="nota">—</span>')+'</td>'+
+        '<td>'+fd(x.pendiente_desde)+'</td>'+
+        '<td'+(x.vencida?' style="color:var(--red);font-weight:700"':'')+'>'+fd(x.fecha_tope)+
+          '<div class="nota">'+(x.dias<0?Math.abs(x.dias)+" días pasada":"en "+x.dias+" días")+'</div></td>'+
+        '<td>'+(puedeCargar()&&x.estado==="pendiente"
+          ?'<button class="btn sm" data-dec="'+x.id+'">Marcar tomada</button>'
+          :'<span class="bg" style="background:var(--grnL);color:var(--grn)">'+esc(x.estado)+'</span>')+'</td></tr>').join("")+
+      '</tbody></table></div>'
+      :'<div class="tabla"><div class="vacio">No hay decisiones registradas.</div></div>')+
+    '<div class="card" style="margin-top:14px"><b>Los tipos de decisión y quién las toma</b>'+
+      '<div class="aviso-dato" style="margin:6px 0 10px">Tabla fija: define qué tipos existen, para que cuando aparezca una nueva ya se sepa de quién depende.</div>'+
+      CAT.tiposDecision.map(t=>'<div class="tar"><div style="flex:1"><b>'+esc(t.tipo)+'</b>'+
+        '<div class="rol">'+esc(t.quien)+' · aparece en '+esc(t.fase)+'</div>'+
+        '<div class="rol">Si no se toma: '+esc(t.siNo)+'</div></div></div>').join("")+'</div>';
+
+  if($("#b-dec"))$("#b-dec").onclick=()=>formDecision();
+  document.querySelectorAll("[data-dec]").forEach(b=>b.onclick=async()=>{
+    const r=prompt("¿Qué se decidió?");
+    if(r===null)return;
+    try{await api("/decisiones/"+b.dataset.dec,{method:"PATCH",
+      body:JSON.stringify({estado:"tomada",resultado:r})});vDec();}catch(e){aviso(e.message,"bad");}
+  });
+}
+
+function formDecision(){
+  modal('<div class="md-cab"><div><h2>Nueva decisión pendiente</h2></div>'+
+      '<button class="btn g" onclick="cerrarModal()">Cerrar</button></div>'+
+    '<label class="fd"><span>Qué hay que decidir</span><input class="in" id="d-q" placeholder="ej: presupuesto del tambor para la etiquetadora"></label>'+
+    '<div class="dos">'+
+      '<label class="fd"><span>Tipo</span><select class="in" id="d-t"><option value="">Elegí…</option>'+
+        CAT.tiposDecision.map(t=>'<option value="'+esc(t.tipo)+'">'+esc(t.tipo)+'</option>').join("")+'</select></label>'+
+      '<label class="fd"><span>Quién decide</span><input class="in" id="d-w" placeholder="se completa solo según el tipo"></label>'+
+    '</div>'+
+    '<div class="dos">'+
+      '<label class="fd"><span>Pendiente desde</span><input class="in" type="date" id="d-desde"></label>'+
+      '<label class="fd"><span>Fecha tope</span><input class="in" type="date" id="d-tope"></label>'+
+    '</div>'+
+    '<label class="fd"><span>Proyectos que traba</span>'+
+      '<select class="in" id="d-p" multiple size="6">'+
+        proyectos.filter(p=>CAT.estadosActivos.includes(p.estado)||p.estado==="Solicitud")
+          .map(p=>'<option value="'+p.id+'">'+esc(p.nombre)+'</option>').join("")+'</select>'+
+      '<div class="aviso-dato">Se pueden elegir varios: una misma decisión puede trabar a más de un proyecto, y así se ve junta en vez de como tres atrasos distintos.</div></label>'+
+    '<div class="acc"><button class="btn g" onclick="cerrarModal()">Cancelar</button>'+
+      '<button class="btn" id="b-crear-dec">Registrar</button></div>');
+  $("#d-t").onchange=()=>{
+    const t=CAT.tiposDecision.find(x=>x.tipo===$("#d-t").value);
+    if(t&&!$("#d-w").value)$("#d-w").value=t.quien;
+  };
+  $("#b-crear-dec").onclick=async()=>{
+    const sel=[...$("#d-p").selectedOptions].map(o=>Number(o.value));
+    try{
+      await api("/decisiones",{method:"POST",body:JSON.stringify({
+        que:$("#d-q").value,tipo:$("#d-t").value,quien_decide:$("#d-w").value,
+        pendiente_desde:$("#d-desde").value||null,fecha_tope:$("#d-tope").value,proyectos:sel})});
+      cerrarModal();await cargarProyectos();vDec();
+    }catch(e){aviso(e.message,"bad");}
+  };
+}
+
+/* ───────── Componentes compartidos ───────── */
+
+async function vComp(){
+  $("#vista").innerHTML='<h1 class="pag">Componentes compartidos</h1><p class="pag-sub">Cargando…</p>';
+  let d;try{d=await api("/componentes");}catch(e){return aviso(e.message,"bad");}
+  componentes=d.componentes;
+  $("#vista").innerHTML=
+    '<div class="fila-tit"><div><h1 class="pag">Componentes compartidos</h1>'+
+      '<p class="pag-sub">El molde de envase frenaba tres proyectos y cada uno reportaba su atraso por separado, así que una causa '+
+      'aparecía como tres problemas distintos. Acá la causa es una sola fila, con un responsable y una fecha, y los proyectos cuelgan de ella.</p></div>'+
+      (puedeCargar()?'<button class="btn" id="b-comp">+ Nuevo componente</button>':"")+'</div>'+
+    (componentes.length?componentes.map(c=>
+      '<div class="lin'+(c.estado==="pendiente"&&c.proyectos.length>1?" choque":"")+'">'+
+        '<div class="cab"><b>'+esc(c.nombre)+'</b><span class="nota">'+
+          (c.responsable?rolCorto(c.responsable)+' · ':"")+
+          (c.fecha_compromiso?'compromiso '+fd(c.fecha_compromiso)+' · ':"")+
+          '<span class="bg" style="background:'+(c.estado==="pendiente"?"var(--wrnL);color:var(--wrn)":"var(--grnL);color:var(--grn)")+'">'+esc(c.estado)+'</span></span></div>'+
+        (c.descripcion?'<div class="aviso-dato">'+esc(c.descripcion)+'</div>':"")+
+        '<ul>'+c.proyectos.map(p=>'<li><span>'+esc(p.nombre)+'</span><span>'+fd(p.fecha)+'</span></li>').join("")+'</ul>'+
+        (puedeCargar()&&c.estado==="pendiente"?'<button class="btn sm" data-comp="'+c.id+'" style="margin-top:8px">Marcar resuelto</button>':"")+
+      '</div>').join("")
+      :'<div class="tabla"><div class="vacio">Todavía no hay componentes compartidos registrados.</div></div>');
+  if($("#b-comp"))$("#b-comp").onclick=()=>formComponente();
+  document.querySelectorAll("[data-comp]").forEach(b=>b.onclick=async()=>{
+    try{await api("/componentes/"+b.dataset.comp,{method:"PATCH",body:JSON.stringify({estado:"resuelto"})});vComp();}
+    catch(e){aviso(e.message,"bad");}
+  });
+}
+
+function formComponente(){
+  modal('<div class="md-cab"><div><h2>Nuevo componente compartido</h2></div>'+
+      '<button class="btn g" onclick="cerrarModal()">Cerrar</button></div>'+
+    '<label class="fd"><span>Qué es</span><input class="in" id="c-n" placeholder="ej: molde de envase 750 ml"></label>'+
+    '<label class="fd"><span>Detalle</span><textarea class="in" id="c-d"></textarea></label>'+
+    '<div class="dos">'+
+      '<label class="fd"><span>Responsable</span><select class="in" id="c-r"><option value="">—</option>'+
+        CAT.roles.map(r=>'<option value="'+esc(r.clave)+'">'+esc(r.persona||r.titulo)+'</option>').join("")+'</select></label>'+
+      '<label class="fd"><span>Fecha de compromiso</span><input class="in" type="date" id="c-f"></label>'+
+    '</div>'+
+    '<label class="fd"><span>Proyectos que dependen de esto</span>'+
+      '<select class="in" id="c-p" multiple size="6">'+
+        proyectos.map(p=>'<option value="'+p.id+'">'+esc(p.nombre)+'</option>').join("")+'</select></label>'+
+    '<div class="acc"><button class="btn g" onclick="cerrarModal()">Cancelar</button>'+
+      '<button class="btn" id="b-crear-comp">Registrar</button></div>');
+  $("#b-crear-comp").onclick=async()=>{
+    try{
+      await api("/componentes",{method:"POST",body:JSON.stringify({
+        nombre:$("#c-n").value,descripcion:$("#c-d").value,responsable:$("#c-r").value||null,
+        fecha_compromiso:$("#c-f").value||null,
+        proyectos:[...$("#c-p").selectedOptions].map(o=>Number(o.value))})});
+      cerrarModal();vComp();
+    }catch(e){aviso(e.message,"bad");}
+  };
+}
+
+/* ───────── Cumplimiento ───────── */
+
+async function vCumpl(){
+  $("#vista").innerHTML='<h1 class="pag">Cumplimiento</h1><p class="pag-sub">Cargando…</p>';
+  let d;try{d=await api("/cumplimiento");}catch(e){return aviso(e.message,"bad");}
+  const r=d.resumen;
+  $("#vista").innerHTML=
+    '<h1 class="pag">Cumplimiento de los lanzados</h1>'+
+    '<p class="pag-sub">Tiempo esperado según la clasificación contra tiempo real, medido desde el ingreso hasta el lanzamiento. '+
+      'El desvío se mide contra la fecha <b>original</b>, no contra la vigente: si se midiera contra la vigente, todo proyecto '+
+      'reprogramado cerraría en fecha.</p>'+
+    '<div class="kpis">'+
+      '<div class="kpi"><div class="v">'+r.cuantos+'</div><div class="l">lanzados</div></div>'+
+      '<div class="kpi"><div class="v" style="color:var(--grn)">'+r.en_fecha+'</div><div class="l">dentro del plazo de su tipo</div></div>'+
+      '<div class="kpi"><div class="v" style="color:'+(r.desvio_promedio>0?"var(--red)":"var(--grn)")+'">'+
+        (r.desvio_promedio===null?"—":(r.desvio_promedio>0?"+":"")+r.desvio_promedio)+'</div>'+
+        '<div class="l">meses de desvío promedio</div></div>'+
+    '</div>'+
+    (d.lanzados.length?'<div class="tabla"><table><thead><tr>'+
+      '<th>Proyecto</th><th>Clasificación</th><th>Ingreso</th><th>Objetivo original</th>'+
+      '<th>Lanzado</th><th>Esperado</th><th>Real</th><th>Desvío</th><th>Motivo principal</th></tr></thead><tbody>'+
+      d.lanzados.map(l=>'<tr>'+
+        '<td class="desc"><b>'+esc(l.nombre)+'</b>'+(l.marca?'<div class="nota">'+esc(l.marca)+'</div>':"")+'</td>'+
+        '<td>'+chipClasif(l)+'</td><td>'+fd(l.fecha_ingreso)+'</td><td>'+fd(l.fecha_objetivo)+'</td>'+
+        '<td>'+fd(l.fecha_lanzamiento)+'</td>'+
+        '<td>'+num(l.esperado_meses)+' m</td><td>'+num(l.real_meses)+' m</td>'+
+        '<td'+(l.desvio_meses>0?' style="color:var(--red);font-weight:700"':' style="color:var(--grn)"')+'>'+
+          (l.desvio_meses===null?"—":(l.desvio_meses>0?"+":"")+l.desvio_meses+" m")+'</td>'+
+        '<td class="desc">'+(l.motivo_principal?esc(l.motivo_principal)+
+          '<div class="nota">'+l.reprogramaciones+' reprogramación'+(l.reprogramaciones===1?"":"es")+
+          ' · '+l.dias_del_motivo+' días</div>':'<span class="nota">sin reprogramaciones</span>')+'</td>'+
+      '</tr>').join("")+'</tbody></table></div>'
+      :'<div class="tabla"><div class="vacio">Todavía no hay proyectos marcados como Cumplidos con su fecha real de lanzamiento.</div></div>');
+}
+
+/* ───────── Historial ───────── */
+
+const histFiltro={motivo:"",proyecto:"",desde:"",hasta:""};
+
+async function vHist(){
+  const q=new URLSearchParams();
+  if(histFiltro.motivo)q.set("motivo",histFiltro.motivo);
+  if(histFiltro.proyecto)q.set("proyecto",histFiltro.proyecto);
+  if(histFiltro.desde)q.set("desde",histFiltro.desde);
+  if(histFiltro.hasta)q.set("hasta",histFiltro.hasta);
+  let d;try{d=await api("/historial"+(q.toString()?"?"+q:""));}catch(e){return aviso(e.message,"bad");}
+  const maxDias=Math.max(1,...d.porMotivo.map(m=>m.dias));
+  $("#vista").innerHTML=
+    '<h1 class="pag">Historial de reprogramaciones</h1>'+
+    '<p class="pag-sub">La respuesta a "¿qué nos atrasa?". Las barras ordenan por <b>días perdidos</b>, no por cantidad de veces: '+
+      'una reprogramación de 80 días pesa más que cuatro de cinco.</p>'+
+    '<div class="filtros">'+
+      '<select class="in" id="h-m"><option value="">Todos los motivos</option>'+
+        CAT.motivos.map(m=>'<option value="'+esc(m)+'">'+esc(m)+'</option>').join("")+'</select>'+
+      '<select class="in" id="h-p"><option value="">Todos los proyectos</option>'+
+        proyectos.map(p=>'<option value="'+p.id+'">'+esc(p.nombre)+'</option>').join("")+'</select>'+
+      '<input class="in" type="date" id="h-d" style="max-width:160px">'+
+      '<input class="in" type="date" id="h-h" style="max-width:160px">'+
+      '<span class="conteo">'+d.reprogramaciones.length+' reprogramación'+(d.reprogramaciones.length===1?"":"es")+'</span>'+
+    '</div>'+
+    (d.porMotivo.length?'<div class="card barras"><b>Días perdidos por motivo</b><div style="margin-top:10px">'+
+      d.porMotivo.map(m=>'<div class="b"><span>'+esc(m.motivo)+'</span>'+
+        '<span class="t"><i style="width:'+Math.round(m.dias/maxDias*100)+'%"></i></span>'+
+        '<span class="nota">'+m.dias+' días · '+m.veces+'×</span></div>').join("")+'</div></div>':"")+
+    (d.reprogramaciones.length?'<div class="tabla"><table><thead><tr>'+
+      '<th>Proyecto</th><th>De</th><th>A</th><th>Días</th><th>Motivo</th><th>Quién</th><th>Cuándo</th></tr></thead><tbody>'+
+      d.reprogramaciones.map(x=>'<tr>'+
+        '<td class="desc"><b>'+esc(x.proyecto)+'</b>'+(x.marca?'<div class="nota">'+esc(x.marca)+'</div>':"")+'</td>'+
+        '<td>'+fd(x.fecha_anterior)+'</td><td>'+fd(x.fecha_nueva)+'</td>'+
+        '<td'+(x.dias>0?' style="color:var(--red)"':'')+'>'+(x.dias>0?"+":"")+num(x.dias)+'</td>'+
+        '<td class="desc">'+esc(x.motivo)+(x.detalle?'<div class="nota">'+esc(x.detalle)+'</div>':"")+'</td>'+
+        '<td>'+esc(x.usuario||"—")+'</td><td>'+fdt(x.creado_en)+'</td></tr>').join("")+
+      '</tbody></table></div>'
+      :'<div class="tabla"><div class="vacio">Sin reprogramaciones con ese filtro.</div></div>');
+  $("#h-m").value=histFiltro.motivo;$("#h-p").value=histFiltro.proyecto;
+  $("#h-d").value=histFiltro.desde;$("#h-h").value=histFiltro.hasta;
+  $("#h-m").onchange=e=>{histFiltro.motivo=e.target.value;vHist();};
+  $("#h-p").onchange=e=>{histFiltro.proyecto=e.target.value;vHist();};
+  $("#h-d").onchange=e=>{histFiltro.desde=e.target.value;vHist();};
+  $("#h-h").onchange=e=>{histFiltro.hasta=e.target.value;vHist();};
+}
+
+/* ───────── Roles ───────── */
+
+async function vRoles(){
+  $("#vista").innerHTML='<h1 class="pag">Roles del proceso</h1><p class="pag-sub">Cargando…</p>';
+  let u;try{u=await api("/usuarios");}catch(e){return aviso(e.message,"bad");}
+  $("#vista").innerHTML=
+    '<h1 class="pag">Roles del proceso</h1>'+
+    '<p class="pag-sub">Quién ocupa hoy cada rol. Los entregables guardan el <b>rol</b>, no la persona: cuando alguien cambia de puesto '+
+      'se cambia acá y no hay que reescribir la historia de los proyectos.</p>'+
+    '<div class="card">'+CAT.roles.map(r=>
+      '<div class="tar"><div style="flex:1"><b>'+esc(r.titulo)+'</b>'+
+        '<div class="rol">'+esc(r.persona||"sin asignar")+'</div></div>'+
+        '<select class="in" style="max-width:260px" data-rol="'+esc(r.clave)+'">'+
+          '<option value="">— sin asignar —</option>'+
+          u.usuarios.map(x=>'<option value="'+x.id+'"'+(r.usuario_id===x.id?" selected":"")+'>'+
+            esc(x.nombre||x.usuario)+'</option>').join("")+'</select></div>').join("")+'</div>';
+  document.querySelectorAll("[data-rol]").forEach(s=>s.onchange=async()=>{
+    try{
+      await api("/roles/"+s.dataset.rol,{method:"PUT",body:JSON.stringify({usuario_id:s.value||null})});
+      const d=await api("/sesion");CAT=d.catalogos;vRoles();
+    }catch(e){aviso(e.message,"bad");}
+  });
+}
+
+/* ───────── Guía ───────── */
+
+function vGuia(){
+  const filas=[];
+  for(const t of CAT.tipos){
+    for(const o of CAT.origenes){
+      const base=CAT.plazos[t][o];
+      filas.push('<tr><td>'+esc(t==="Estandar"?"Estándar":t)+'</td><td>'+esc(o)+'</td>'+
+        '<td>'+base+' meses</td><td>'+(base-CAT.descuentoMaquila)+' meses</td></tr>');
+    }
+  }
+  $("#vista").innerHTML=
+    '<h1 class="pag">Cómo se usa</h1>'+
+    '<p class="pag-sub">De los 18 proyectos ingresados en 2026 hubo 100 reprogramaciones, y ningún desvío vino del desarrollo técnico: '+
+      'vinieron de compra, arte, línea de envasado y definiciones comerciales. Al medir el lead time real del empaque apareció que '+
+      'cuatro de las seis combinaciones de tipo y origen tenían un plazo total menor que el tiempo que tarda en llegar la etiqueta: '+
+      'no se podían cumplir ni con ejecución perfecta.</p>'+
+
+    '<div class="card"><b>1 · Clasificar</b>'+
+      '<div class="aviso-dato" style="margin-top:6px">Se clasifica por lo que el proyecto <b>exige</b>, no por el producto. '+
+      'La línea divisoria: si se toca el activo de la fórmula lleva estabilidad y es Estándar; si solo cambia color, esencia o arte, es Simple; '+
+      'si la fórmula se crea desde cero es Complejo, y arrastra estabilidad, molde, arte y equipamiento. '+
+      'El origen local o importado es una segunda variable: define el plazo, no el tipo.</div></div>'+
+
+    '<div class="card"><b>2 · El plazo sale de la clasificación</b>'+
+      '<div class="tabla" style="margin-top:8px"><table style="min-width:420px"><thead><tr>'+
+        '<th>Tipo</th><th>Origen</th><th>Plazo</th><th>Con maquila</th></tr></thead><tbody>'+filas.join("")+'</tbody></table></div>'+
+      '<div class="aviso-dato" style="margin-top:8px">Si el cliente proporciona el arte se ahorran los '+CAT.descuentoMaquila+
+      ' meses de arte. Lo que determina el plazo no es la complejidad técnica sino el empaque: un Estándar sin empaque nuevo cierra '+
+      'antes que un Simple con etiqueta importada.</div></div>'+
+
+    '<div class="card"><b>3 · Las cadenas de tiempo</b>'+
+      '<div class="aviso-dato" style="margin:6px 0 8px">Los eslabones de cada cadena son secuenciales; las cadenas corren en paralelo '+
+      'entre sí, así que el plazo lo define la más larga. Son tiempos de primera compra: en una recompra no se repite el clisé.</div>'+
+      '<div class="tabla"><table style="min-width:520px"><thead><tr><th>Cadena</th><th>Eslabones</th><th>Total</th></tr></thead><tbody>'+
+      CAT.cadenas.map(c=>'<tr><td class="desc">'+esc(c.nombre)+
+        (c.nota?'<div class="nota">'+esc(c.nota)+'</div>':"")+'</td>'+
+        '<td class="desc">'+c.eslabones.map(e=>esc(e[0])+" "+e[1]+" m").join(" → ")+'</td>'+
+        '<td>'+c.total+' m</td></tr>').join("")+'</tbody></table></div></div>'+
+
+    '<div class="card"><b>4 · El semáforo se calcula solo</b>'+
+      '<div class="aviso-dato" style="margin-top:6px">'+
+      '<span class="sem verde"></span> <b>Verde</b>: dentro de plazo y sin hitos vencidos.<br>'+
+      '<span class="sem amarillo"></span> <b>Amarillo</b>: un hito vence dentro de los próximos 30 días, hay una decisión pendiente, '+
+      'o pasó el inicio del arte sin que el arte esté definido.<br>'+
+      '<span class="sem rojo"></span> <b>Rojo</b>: pasó una fecha tope sin cumplirse, pasó la fecha objetivo, o hay una decisión vencida que lo traba.<br>'+
+      'Un proyecto en Solicitud, en pausa, en carpeta, discontinuado o ya cumplido no lleva semáforo: no está corriendo contra el reloj.</div></div>'+
+
+    '<div class="card"><b>5 · Lo que esta app no hace</b>'+
+      '<div class="aviso-dato" style="margin-top:6px">No manda correos todavía: el aviso a Planificación de los dos meses y el de las '+
+      'decisiones vencidas se ven en pantalla, pero no salen solos. No reemplaza la reunión quincenal: los puntos de control se '+
+      'revisan ahí, como ya se hacía.</div></div>';
+}
+
+/* ───────── Arranque ───────── */
+
+(async()=>{
+  try{
+    const d=await api("/sesion");
+    yo=d.nombre;PERMISOS=d.permisos;CAT=d.catalogos;
+    await cargarProyectos();
+    render();
+  }catch(e){
+    $("#app").innerHTML='<div style="padding:40px;text-align:center;color:var(--red)">'+esc(e.message)+'</div>';
+  }
+})();
+</script>
+</body>
+</html>
