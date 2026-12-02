@@ -39,6 +39,24 @@ export const DESCUENTO_MAQUILA = 2;
 export const TIPOS = ['Complejo', 'Estandar', 'Simple'];
 export const ORIGENES = ['local', 'importado'];
 
+/**
+ * Cuanto tarda el arte, por tipo (Claudia, 02/12/2026).
+ *
+ * No es lo mismo un arte que solo cambia color, esencia o presentacion sobre
+ * una etiqueta que ya existe, que uno de un producto nuevo: el primero sale en
+ * mes y medio y el segundo lleva dos y medio.
+ *
+ * Esto NO mueve el plazo total del proyecto -- ese sigue siendo el de PLAZOS,
+ * que es una decision del Comite y no una suma de eslabones -- sino el momento
+ * en que hay que ARRANCAR el arte para llegar. Los demas hitos no dependen de
+ * cuanto dura el arte sino de cuando termina: el clise arranca el dia que el
+ * arte cierra, dure lo que dure.
+ */
+export const ARTE_MESES = { Simple: 1.5, Estandar: 2.5, Complejo: 2.5 };
+
+/** Meses de arte del proyecto. Sin clasificar se asume lo mas largo. */
+export const mesesDeArte = (p) => ARTE_MESES[p && p.tipo] ?? 2.5;
+
 export const ESTADOS = ['Solicitud', 'Desarrollo', 'Lanzamiento', 'Cumplido',
                         'En pausa', 'En carpeta', 'Discontinuado'];
 
@@ -54,10 +72,11 @@ export const ESTADOS_ACTIVOS = ['Desarrollo', 'Lanzamiento'];
 // recompra no se repite el clise.
 export const CADENAS = [
     { clave: 'empaque_local',    nombre: 'Empaque local (etiqueta, faja, caja)',
-      eslabones: [['Arte', 2], ['Clisé', 1], ['Producción', 2]], total: 5 },
+      eslabones: [['Arte', '1,5 o 2,5'], ['Clisé', 1], ['Producción', 2]], total: '4,5 a 5,5',
+      nota: 'El arte lleva 1,5 meses en un Simple y 2,5 en un Estándar o un Complejo' },
     { clave: 'empaque_importado', nombre: 'Empaque importado',
-      eslabones: [['Arte', 2], ['Producción', 1], ['Embarque', 4]], total: 7,
-      nota: 'Sin clisé; el embarque manda' },
+      eslabones: [['Arte', '1,5 o 2,5'], ['Producción', 1], ['Embarque', 4]], total: '6,5 a 7,5',
+      nota: 'Sin clisé; el embarque manda. El arte, igual que en el local: 1,5 o 2,5 según el tipo' },
     { clave: 'mp_importada',     nombre: 'Materia prima importada',
       eslabones: [['Producción', 1], ['Embarque', 4]], total: 5 },
     { clave: 'mp_local',         nombre: 'Materia prima local',
@@ -93,7 +112,11 @@ const HITOS_DEF = [
         clave: 'inicio_arte',
         titulo: 'Inicio del arte',
         detalle: 'Arranca la cadena de empaque',
-        antes: { local: 5.5, importado: 7.5 },
+        // Es el unico hito que depende de cuanto DURA el arte: se cuenta
+        // desde el dia en que tiene que estar cerrado, hacia atras. Un Simple
+        // arranca mes y medio antes; un Estandar o un Complejo, dos y medio.
+        antes: { local: 3.5, importado: 5.5 },
+        masArte: true,
         claves: ['arte_definido'],
         // La app no puede ver que el arte esta "en marcha", solo si ya quedo
         // definido. Por eso este hito avisa en amarillo y no en rojo: pasada
@@ -446,7 +469,8 @@ export function hitosDe(proyecto, tareas = []) {
             const claves = h.claves.filter((c) => hechas.has(c));
             const cumplido = claves.length > 0 &&
                 claves.every((c) => hechas.get(c) === 'hecha' || hechas.get(c) === 'no_aplica');
-            const calculada = sumarMeses(objetivo, -h.antes[proyecto.origen]);
+            const antes = h.antes[proyecto.origen] + (h.masArte ? mesesDeArte(proyecto) : 0);
+            const calculada = sumarMeses(objetivo, -antes);
             // La fecha que alguien fijo en la apertura le gana a la que sale
             // de la cadena: la cadena dice cuando alcanza, la apertura cuando
             // hace falta.

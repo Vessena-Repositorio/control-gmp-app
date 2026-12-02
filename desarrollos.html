@@ -998,6 +998,15 @@ function vGuia(){
       '<div class="aviso-dato" style="margin-top:6px">Los hitos se cuentan hacia atrás desde la fecha objetivo vigente, uno por eslabón '+
       'de la cadena: inicio del arte, arte definido, OC emitida, clisé comprado y material recibido. '+
       'El importado no lleva clisé, y en maquila el arte lo da el cliente, así que esos hitos no aparecen.<br><br>'+
+      '<b>Lo único que depende de cuánto dura el arte es cuándo hay que arrancarlo</b>'+
+      /* La lista sale del servidor. Si no viniera -- una pantalla vieja contra
+         un servidor nuevo, o al revés -- la frase se corta sola en vez de
+         quedar con dos puntos y nada. */
+      (Object.keys(CAT.arteMeses||{}).length
+        ? ': '+Object.entries(CAT.arteMeses).map(([t,m])=>esc(t==="Estandar"?"Estándar":t)+" "+String(m).replace(".",",")+" meses").join(" · ")
+        : "")+
+      '. Los demás hitos no dependen de la duración sino de cuándo el arte <i>termina</i>: el clisé arranca el día que el arte cierra, '+
+      'dure lo que dure. El plazo total del proyecto tampoco se mueve — ese sale de la tabla de arriba.<br><br>'+
       '<b>El arte y la OC caen el mismo día</b> si se los deja a la cadena: la orden sale el día que el arte cierra. '+
       'Por eso esos dos admiten una <b>fecha propia</b>, que se pone en la ficha del proyecto. La cadena dice cuándo <i>alcanza</i>; '+
       'el tope dice cuándo <i>hace falta</i>. Adelantar el tope de la OC es lo que da margen para resolver las condiciones que la '+

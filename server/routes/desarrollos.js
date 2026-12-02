@@ -27,7 +27,7 @@ import { relojLocal, comoDia } from '../lib/tareas.js';
 import {
     PLAZOS, DESCUENTO_MAQUILA, TIPOS, ORIGENES, ESTADOS, ESTADOS_ACTIVOS,
     CADENAS, LINEAS, LINEAS_EXIGIDAS, MESES_AVISO_LINEA, MOTIVOS_REPROGRAMACION,
-    TIPOS_DECISION, FASES, TOPES_PROPIOS, tareasDe, plazoDe, fechaObjetivoCalculada,
+    TIPOS_DECISION, FASES, TOPES_PROPIOS, ARTE_MESES, tareasDe, plazoDe, fechaObjetivoCalculada,
     hitosDe, semaforoDe, avisoLinea, diasEntre, mesDe,
 } from '../lib/desarrollos-reglas.js';
 
@@ -188,6 +188,7 @@ rutasDesarrollos.get('/sesion', leer, async (req, res, next) => {
                 mesesAvisoLinea: MESES_AVISO_LINEA, topesPropios: TOPES_PROPIOS,
                 motivos: MOTIVOS_REPROGRAMACION, tiposDecision: TIPOS_DECISION,
                 plazos: PLAZOS, descuentoMaquila: DESCUENTO_MAQUILA, cadenas: CADENAS,
+                arteMeses: ARTE_MESES,
                 roles,
             },
         });
