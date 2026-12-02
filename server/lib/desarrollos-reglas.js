@@ -48,8 +48,9 @@ export function bloquesDe(etapas) {
         // El bloque dura lo que dura su etapa mas larga, no la suma: corren en
         // paralelo. Es toda la diferencia entre este modelo y el anterior.
         const dias = Math.max(...lista.map((e) => Number(e.dias) || 0));
+        const desde = acumulado;
         acumulado += dias;
-        return { bloque, dias, hasta: acumulado, etapas: lista };
+        return { bloque, dias, desde, hasta: acumulado, etapas: lista };
     });
 }
 
@@ -68,15 +69,27 @@ export function sumarDias(iso, dias) {
 }
 
 /**
- * Las etapas del proyecto con su fecha resuelta. Todas las de un bloque
- * comparten fecha de fin, porque corren juntas.
+ * Las etapas del proyecto con su fecha resuelta.
+ *
+ * Cada etapa es un TEMA con su propia fecha, aunque comparta el tramo con
+ * otras: el empaque, el MSP, la materia prima y la solicitud de muestras
+ * arrancan juntas, pero no terminan el mismo dia (Claudia, 02/12/2026:
+ * "pueden correr paralelo pero son temas diferentes con sus fechas").
+ *
+ * Todas las del bloque arrancan cuando termina el bloque anterior; cada una
+ * termina a sus propios dias. El bloque termina con la mas larga, y eso es lo
+ * que habilita al siguiente.
  */
 export function etapasConFecha(ingreso, etapas) {
     return bloquesDe(etapas).flatMap((b) =>
-        b.etapas.map((e) => ({
-            orden: e.orden, bloque: e.bloque, etapa: e.etapa, dias: Number(e.dias) || 0,
-            fecha_fin: sumarDias(ingreso, b.hasta),
-        }))
+        b.etapas.map((e) => {
+            const dias = Number(e.dias) || 0;
+            return {
+                orden: e.orden, bloque: e.bloque, etapa: e.etapa, dias,
+                fecha_inicio: sumarDias(ingreso, b.desde),
+                fecha_fin: sumarDias(ingreso, b.desde + dias),
+            };
+        })
     );
 }
 
@@ -572,17 +585,18 @@ export function hitosDe(proyecto, tareas = []) {
 }
 
 /**
- * Los hitos cuando el proyecto corre por plantilla: uno por BLOQUE. Todas las
- * etapas de un bloque comparten fecha porque corren juntas, asi que el hito es
- * el bloque y no la etapa.
+ * Los hitos cuando el proyecto corre por plantilla: uno por TEMA.
  *
- * El bloque se da por cumplido cuando todas sus etapas estan hechas o no
- * aplican. A diferencia de los hitos de la cadena vieja, aca el estado es un
- * dato guardado y no una deduccion: las etapas son filas con su estado.
+ * Al principio el hito era el bloque, con una sola fecha para todas sus
+ * etapas. No sirve: el empaque, el MSP, la materia prima y las muestras
+ * arrancan juntos pero cada uno tiene su fecha y su responsable, y juntarlos
+ * escondia cual era el que iba tarde. El bloque sigue existiendo -- dice que
+ * corre en paralelo con que, y cuando puede arrancar el siguiente -- pero ya
+ * no es el hito.
  *
- * Si el proyecto fue reprogramado, las fechas se corren todas juntas lo mismo
- * que se corrio el objetivo: la plantilla dice cuanto dura cada tramo, no en
- * que dia del calendario cae.
+ * Si el proyecto fue reprogramado, las fechas se corren todas lo mismo que se
+ * corrio el objetivo: la plantilla dice cuanto dura cada tramo, no en que dia
+ * del calendario cae.
  */
 export function hitosDeEtapas(proyecto, etapasDelProyecto) {
     const etapas = (etapasDelProyecto || []).slice().sort((a, b) => a.bloque - b.bloque || a.orden - b.orden);
@@ -594,26 +608,25 @@ export function hitosDeEtapas(proyecto, etapasDelProyecto) {
     const corrimiento = (proyecto.fecha_objetivo && proyecto.fecha_objetivo_actual)
         ? diasEntre(proyecto.fecha_objetivo, proyecto.fecha_objetivo_actual) : 0;
 
-    const porBloque = new Map();
-    for (const e of etapas) {
-        if (!porBloque.has(e.bloque)) porBloque.set(e.bloque, []);
-        porBloque.get(e.bloque).push(e);
-    }
-    return [...porBloque.keys()].sort((a, b) => a - b).map((bloque) => {
-        const lista = porBloque.get(bloque);
-        const base = lista[0].fecha_fin;
+    const cuantosEnElBloque = new Map();
+    for (const e of etapas) cuantosEnElBloque.set(e.bloque, (cuantosEnElBloque.get(e.bloque) || 0) + 1);
+
+    return etapas.map((e) => {
+        const base = e.fecha_fin;
+        const juntas = cuantosEnElBloque.get(e.bloque) || 1;
         return {
-            clave: 'bloque_' + bloque,
-            titulo: lista.map((e) => e.etapa).join(' · '),
-            detalle: lista.length > 1
-                ? lista.length + ' etapas en paralelo, ' + Math.max(...lista.map((e) => e.dias)) + ' días'
-                : lista[0].dias + ' días',
+            clave: 'etapa_' + e.orden,
+            titulo: e.etapa,
+            bloque: e.bloque,
+            detalle: e.dias + ' días' + (juntas > 1 ? ' · en paralelo con otros ' + (juntas - 1) : ''),
             fecha: corrimiento ? sumarDias(base, corrimiento) : base,
             calculada: base,
             propia: null,
             editable: null,
             soloAviso: false,
-            cumplido: lista.every((e) => e.estado === 'hecha' || e.estado === 'no_aplica'),
+            cumplido: e.estado === 'hecha' || e.estado === 'no_aplica',
+            estado: e.estado,
+            etapa_id: e.id,
             evaluable: true,
             /* Cuantos dias antes conviene avisar. Treinta fijos servian cuando
                los hitos estaban a meses de distancia, pero un bloque de 7 dias
@@ -622,14 +635,13 @@ export function hitosDeEtapas(proyecto, etapasDelProyecto) {
                distinguir.
 
                Se avisa en el ultimo TERCIO del tramo, con un tope de 30 dias:
-               un bloque de 7 avisa con 2 de anticipacion, uno de 45 con 15, y
+               un tema de 7 avisa con 2 de anticipacion, uno de 45 con 15, y
                los largos con 30. Asi el amarillo significa "esto se viene" y
                no "esto existe". */
-            ventana: Math.min(30, Math.max(2,
-                Math.round(Math.max(...lista.map((e) => e.dias || 0)) / 3))),
-            etapas: lista,
+            ventana: Math.min(30, Math.max(2, Math.round((e.dias || 0) / 3))),
         };
-    });
+    }).sort((a, b) => String(a.fecha || '').localeCompare(String(b.fecha || ''))
+                   || a.bloque - b.bloque);
 }
 
 /**

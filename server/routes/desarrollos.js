@@ -127,10 +127,10 @@ async function crearEtapas(cliente, proyecto, etapasPlantilla) {
     const conFecha = etapasConFecha(proyecto.fecha_ingreso, etapasPlantilla);
     for (const e of conFecha) {
         await cliente.query(
-            `INSERT INTO des_proyecto_etapas (proyecto_id, orden, bloque, etapa, dias, fecha_fin)
-             VALUES ($1,$2,$3,$4,$5,$6)
+            `INSERT INTO des_proyecto_etapas (proyecto_id, orden, bloque, etapa, dias, fecha_inicio, fecha_fin)
+             VALUES ($1,$2,$3,$4,$5,$6,$7)
              ON CONFLICT (proyecto_id, orden) DO NOTHING`,
-            [proyecto.id, e.orden, e.bloque, e.etapa, e.dias, e.fecha_fin]
+            [proyecto.id, e.orden, e.bloque, e.etapa, e.dias, e.fecha_inicio, e.fecha_fin]
         );
     }
     return conFecha.length;
@@ -176,8 +176,10 @@ async function contexto(ids) {
         }
         return m;
     };
-    const etapas = agrupar(e.rows.map((x) => ({ ...x, fecha_fin: comoDia(x.fecha_fin) || null,
-                                                fecha_hecha: comoDia(x.fecha_hecha) || null })));
+    const etapas = agrupar(e.rows.map((x) => ({ ...x,
+        fecha_inicio: comoDia(x.fecha_inicio) || null,
+        fecha_fin: comoDia(x.fecha_fin) || null,
+        fecha_hecha: comoDia(x.fecha_hecha) || null })));
     return { tareas: agrupar(t.rows), decisiones: agrupar(d.rows),
              componentes: agrupar(c.rows), etapas };
 }
@@ -275,10 +277,15 @@ rutasDesarrollos.post('/simular', leer, async (req, res, next) => {
             dias: plan.dias,
             meses: plan.dias === null ? null : Math.round(plan.dias / 30.44 * 10) / 10,
             fecha_objetivo: plan.fecha,
+            // Cada tema con su fecha, aunque comparta el tramo con los otros.
             bloques: bloquesDe(plan.etapas).map((b) => ({
                 bloque: b.bloque, dias: b.dias,
+                desde: p.fecha_ingreso ? sumarDias(p.fecha_ingreso, b.desde) : null,
                 hasta: p.fecha_ingreso ? sumarDias(p.fecha_ingreso, b.hasta) : null,
-                etapas: b.etapas.map((e) => ({ etapa: e.etapa, dias: e.dias })),
+                etapas: b.etapas.map((e) => ({
+                    etapa: e.etapa, dias: e.dias,
+                    fecha: p.fecha_ingreso ? sumarDias(p.fecha_ingreso, b.desde + (Number(e.dias) || 0)) : null,
+                })),
             })),
             // El plazo del Comite, al lado, para que la diferencia se vea al
             // momento de abrir y no tres meses despues.

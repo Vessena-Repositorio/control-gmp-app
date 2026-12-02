@@ -395,8 +395,12 @@ function formAlta(){
             (r.difiere>0?"la plantilla da "+String(r.difiere).replace(".",",")+" meses más"
                         :"la plantilla da "+String(Math.abs(r.difiere)).replace(".",",")+" meses menos")+'.</div>':"")+
         '<div class="aviso-dato" style="color:inherit;margin-top:6px">'+
-        r.bloques.map(b=>'<b>'+fd(b.hasta)+'</b> — '+esc(b.etapas.map(e=>e.etapa).join(" · "))+
-          ' <i>('+b.dias+' d'+(b.etapas.length>1?", "+b.etapas.length+" en paralelo":"")+')</i>').join("<br>")+'</div>';
+        /* Un renglón por tema, con su fecha. Comparten el arranque del tramo,
+           no el final: cada uno dura lo suyo. */
+        r.bloques.map(b=>
+          (b.etapas.length>1?'<div style="margin-top:4px"><i>Desde el '+fd(b.desde)+', en paralelo:</i></div>':'')+
+          b.etapas.map(e=>'<b>'+fd(e.fecha)+'</b> — '+esc(e.etapa)+' <i>('+e.dias+' d)</i>').join("<br>")
+        ).join("<br>")+'</div>';
       if(!$("#f-fped").value)$("#f-fped").value=r.fecha_objetivo;
     }catch(e){$("#calc").className="ctx-help bad";$("#calc").textContent=e.message;}
   };
@@ -469,21 +473,25 @@ async function abrirFicha(id){
   const planHtml=(p.por_plantilla&&p.hitos.length)
     ? p.hitos.map(h=>{
         const dias=h.fecha?Math.round((Date.parse(h.fecha+"T00:00:00Z")-Date.parse(hoy+"T00:00:00Z"))/86400000):null;
-        const cls=h.cumplido?"ok":(dias!==null&&dias<0?"venc":(dias!==null&&dias<=30?"cerca":""));
-        const mias=(porBloque[Number(h.clave.replace("bloque_",""))]||[]);
-        return '<div class="hito '+cls+'" style="display:block"><div style="display:flex;gap:10px;align-items:baseline">'+
-          '<div class="f">'+fd(h.fecha)+'</div><div class="t"><b>'+esc(h.detalle)+'</b>'+
-          (h.cumplido?' <span class="bg" style="background:var(--grnL);color:var(--grn)">cumplido</span>':"")+
-          (dias!==null&&!h.cumplido?'<span class="nota"> · '+(dias<0?Math.abs(dias)+" días pasado":"en "+dias+" días")+'</span>':"")+
-          '</div></div>'+
-          mias.map(e=>'<div class="tar" style="border-bottom:0;padding:5px 0 0 0">'+
-            '<div style="flex:1"><span class="ti">'+esc(e.etapa)+'</span>'+
-            '<div class="rol">'+e.dias+' días'+(e.fecha_hecha?' · hecho '+fd(e.fecha_hecha):"")+'</div></div>'+
-            (puedeCargar()?'<select data-etapa="'+e.id+'">'+
-              ['pendiente','hecha','no_aplica'].map(x=>'<option value="'+x+'"'+(e.estado===x?" selected":"")+'>'+
-                {pendiente:"Pendiente",hecha:"Hecha",no_aplica:"No aplica"}[x]+'</option>').join("")+'</select>'
-              :'<span class="nota">'+{pendiente:"Pendiente",hecha:"Hecha",no_aplica:"No aplica"}[e.estado]+'</span>')+
-            '</div>').join("")+
+        const cls=h.cumplido?"ok":(dias!==null&&dias<0?"venc":(dias!==null&&dias<=(h.ventana||30)?"cerca":""));
+        const e=(etapas.find(x=>x.id===h.etapa_id))||{};
+        const juntas=(porBloque[h.bloque]||[]).length;
+        return '<div class="hito '+cls+'">'+
+          '<div class="f">'+fd(h.fecha)+'</div>'+
+          '<div class="t"><b>'+esc(h.titulo)+'</b>'+
+            (h.cumplido?' <span class="bg" style="background:var(--grnL);color:var(--grn)">cumplido</span>':"")+
+            '<div class="d">'+h.detalle+
+              (e.fecha_inicio?' · desde el '+fd(e.fecha_inicio):"")+
+              (dias!==null&&!h.cumplido?" · "+(dias<0?Math.abs(dias)+" días pasado":"en "+dias+" días"):"")+
+              (e.fecha_hecha?' · hecho '+fd(e.fecha_hecha):"")+
+              /* El bloque ya no es el hito, pero sigue diciendo con qué corre
+                 en paralelo: por eso se nombra acá y no como encabezado. */
+              (juntas>1?' · tramo '+h.bloque:"")+
+            '</div></div>'+
+          (puedeCargar()&&h.etapa_id?'<select data-etapa="'+h.etapa_id+'">'+
+            ['pendiente','hecha','no_aplica'].map(x=>'<option value="'+x+'"'+(h.estado===x?" selected":"")+'>'+
+              {pendiente:"Pendiente",hecha:"Hecha",no_aplica:"No aplica"}[x]+'</option>').join("")+'</select>'
+            :'<span class="nota">'+({pendiente:"Pendiente",hecha:"Hecha",no_aplica:"No aplica"}[h.estado]||"")+'</span>')+
         '</div>';
       }).join("")
     : hitosHtml;
