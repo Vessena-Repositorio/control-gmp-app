@@ -1265,12 +1265,12 @@
       // Filtro por rol: si la categoría tiene lista de roles y no incluye al del usuario, se salta
       if (cat.roles && cat.roles.length > 0 && !cat.roles.includes(userRole)) return;
 
-      const filteredItems = cat.items.filter(item => {
-        // Se esconde lo que esta persona no puede abrir. El servidor lo bloquea
-        // igual con un 403, pero ofrecer un acceso que rebota es peor que no
-        // ofrecerlo: parece que algo falla y no que no corresponde.
-        if (item.url && !puedeAbrir(item.url)) return false;
+      // Se esconde lo que esta persona no puede abrir. El servidor lo bloquea
+      // igual con un 403, pero ofrecer un acceso que rebota es peor que no
+      // ofrecerlo: parece que algo falla y no que no corresponde.
+      const permitidos = cat.items.filter(item => !item.url || puedeAbrir(item.url));
 
+      const filteredItems = permitidos.filter(item => {
         if (currentSearch){
           const q = currentSearch.toLowerCase();
           return item.name.toLowerCase().includes(q) || item.desc.toLowerCase().includes(q) || cat.title.toLowerCase().includes(q) || (item.code && item.code.toLowerCase().includes(q));
@@ -1281,7 +1281,13 @@
       if (filteredItems.length === 0) return;
       visibleCount += filteredItems.length;
 
-      const realCount = cat.items.filter(i=>!i.placeholder).length;
+      /* El contador dice cuántos recursos puede abrir ESTA persona, no cuántos
+         tiene la sección. Contando todos, el encabezado prometía dos y la
+         grilla mostraba uno, y eso se lee como que la app perdió algo
+         (Claudia, 02/12/2026: "¿dónde lo dejaste?" — era un módulo nuevo que
+         todavía no tenía el permiso asignado). El filtro de búsqueda no entra
+         acá: lo que se cuenta es lo que hay, no lo que quedó del filtro. */
+      const realCount = permitidos.filter(i=>!i.placeholder).length;
       // Cuando hay búsqueda, expandir todas las que matchean
       const isCollapsed = !currentSearch && collapsedCategories.has(cat.id);
 
