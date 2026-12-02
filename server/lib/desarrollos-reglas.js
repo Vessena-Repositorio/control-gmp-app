@@ -17,15 +17,87 @@
  * modulo donde todo son fechas tope eso se nota.
  */
 
+// ─── El motor de fechas: bloques en paralelo ────────────────────────────────
+//
+// La duracion de un proyecto es la suma, bloque por bloque, de su etapa mas
+// larga: las etapas de un mismo bloque corren JUNTAS. Es el modelo de la
+// planilla de Desarrollos, adoptado el 02/12/2026 en lugar del plazo fijo por
+// tipo y origen, porque el anterior no podia expresar que el material de
+// empaque lleva 7 meses y corre en paralelo con la formula, la estabilidad y
+// el MSP.
+//
+// Las etapas vienen de la base (des_plantillas), no de acá: son dato, y se
+// corrigen desde la pantalla sin desplegar.
+
+/**
+ * Agrupa las etapas de una plantilla en bloques y resuelve cuando termina cada
+ * uno, contando dias desde el ingreso.
+ *
+ * Devuelve [{ bloque, dias, hasta, etapas: [...] }], en orden.
+ */
+export function bloquesDe(etapas) {
+    const porBloque = new Map();
+    for (const e of (etapas || [])) {
+        if (e.aplica === false) continue;
+        if (!porBloque.has(e.bloque)) porBloque.set(e.bloque, []);
+        porBloque.get(e.bloque).push(e);
+    }
+    let acumulado = 0;
+    return [...porBloque.keys()].sort((a, b) => a - b).map((bloque) => {
+        const lista = porBloque.get(bloque).sort((a, b) => a.orden - b.orden);
+        // El bloque dura lo que dura su etapa mas larga, no la suma: corren en
+        // paralelo. Es toda la diferencia entre este modelo y el anterior.
+        const dias = Math.max(...lista.map((e) => Number(e.dias) || 0));
+        acumulado += dias;
+        return { bloque, dias, hasta: acumulado, etapas: lista };
+    });
+}
+
+/** Dias que tarda el proyecto completo segun su plantilla. */
+export function duracionDe(etapas) {
+    const b = bloquesDe(etapas);
+    return b.length ? b[b.length - 1].hasta : null;
+}
+
+/** Suma dias de calendario a 'YYYY-MM-DD'. */
+export function sumarDias(iso, dias) {
+    if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso) || !Number.isFinite(dias)) return null;
+    const f = new Date(iso + 'T00:00:00Z');
+    f.setUTCDate(f.getUTCDate() + dias);
+    return f.toISOString().slice(0, 10);
+}
+
+/**
+ * Las etapas del proyecto con su fecha resuelta. Todas las de un bloque
+ * comparten fecha de fin, porque corren juntas.
+ */
+export function etapasConFecha(ingreso, etapas) {
+    return bloquesDe(etapas).flatMap((b) =>
+        b.etapas.map((e) => ({
+            orden: e.orden, bloque: e.bloque, etapa: e.etapa, dias: Number(e.dias) || 0,
+            fecha_fin: sumarDias(ingreso, b.hasta),
+        }))
+    );
+}
+
 // ─── Plazos por tipo y origen ───────────────────────────────────────────────
 //
-// Meses desde el ingreso hasta el lanzamiento. No son una meta: son el camino
-// critico medido mas medio mes de apertura y medio mes de recepcion,
-// produccion y liberacion.
+// REFERENCIA, no calculo. Desde el 02/12/2026 la fecha objetivo sale de la
+// plantilla (bloquesDe); esto queda para mostrarlo al lado y que se vea cuando
+// las dos fuentes no coinciden. Cuando dos numeros hablan del mismo dato y no
+// cierran, la app lo dice en vez de elegir uno por su cuenta.
 //
-// Los plazos que regian antes eran menores que el lead time de la etiqueta en
-// cuatro de las seis combinaciones, asi que no se podian cumplir ni con
-// ejecucion perfecta. Estos son los que salieron de medir la cadena real.
+// Son los meses que fijo el Comite el 20/11/2026, despues de encontrar que los
+// plazos anteriores eran menores que el lead time de la etiqueta en cuatro de
+// las seis combinaciones.
+//
+// Que tan lejos estan de la realidad, con lo unico que hay medido (proyectos
+// lanzados, ingreso a lanzamiento real):
+//
+//   estandar local       panel 7 m    plantilla 3,2 m    real 8,3 m  (n=1)
+//   estandar importado   panel 9 m    plantilla 5,6 m    real 7,1 m  (n=1)
+//   simple local         panel 6 m    plantilla 2,1 m    real 3,6-4,1 (n=3)
+//   complejo importado   panel 11 m   plantilla 13,0 m   real 20,6 m (n=1)
 export const PLAZOS = {
     Simple:   { local: 6, importado: 8 },
     Estandar: { local: 7, importado: 9 },
@@ -500,6 +572,67 @@ export function hitosDe(proyecto, tareas = []) {
 }
 
 /**
+ * Los hitos cuando el proyecto corre por plantilla: uno por BLOQUE. Todas las
+ * etapas de un bloque comparten fecha porque corren juntas, asi que el hito es
+ * el bloque y no la etapa.
+ *
+ * El bloque se da por cumplido cuando todas sus etapas estan hechas o no
+ * aplican. A diferencia de los hitos de la cadena vieja, aca el estado es un
+ * dato guardado y no una deduccion: las etapas son filas con su estado.
+ *
+ * Si el proyecto fue reprogramado, las fechas se corren todas juntas lo mismo
+ * que se corrio el objetivo: la plantilla dice cuanto dura cada tramo, no en
+ * que dia del calendario cae.
+ */
+export function hitosDeEtapas(proyecto, etapasDelProyecto) {
+    const etapas = (etapasDelProyecto || []).slice().sort((a, b) => a.bloque - b.bloque || a.orden - b.orden);
+    if (!etapas.length) return [];
+
+    // Cuanto se corrio la fecha objetivo respecto de la original. Las etapas se
+    // guardaron con las fechas del dia de la apertura; si despues hubo
+    // reprogramaciones, el plan entero se mueve con ellas.
+    const corrimiento = (proyecto.fecha_objetivo && proyecto.fecha_objetivo_actual)
+        ? diasEntre(proyecto.fecha_objetivo, proyecto.fecha_objetivo_actual) : 0;
+
+    const porBloque = new Map();
+    for (const e of etapas) {
+        if (!porBloque.has(e.bloque)) porBloque.set(e.bloque, []);
+        porBloque.get(e.bloque).push(e);
+    }
+    return [...porBloque.keys()].sort((a, b) => a - b).map((bloque) => {
+        const lista = porBloque.get(bloque);
+        const base = lista[0].fecha_fin;
+        return {
+            clave: 'bloque_' + bloque,
+            titulo: lista.map((e) => e.etapa).join(' · '),
+            detalle: lista.length > 1
+                ? lista.length + ' etapas en paralelo, ' + Math.max(...lista.map((e) => e.dias)) + ' días'
+                : lista[0].dias + ' días',
+            fecha: corrimiento ? sumarDias(base, corrimiento) : base,
+            calculada: base,
+            propia: null,
+            editable: null,
+            soloAviso: false,
+            cumplido: lista.every((e) => e.estado === 'hecha' || e.estado === 'no_aplica'),
+            evaluable: true,
+            /* Cuantos dias antes conviene avisar. Treinta fijos servian cuando
+               los hitos estaban a meses de distancia, pero un bloque de 7 dias
+               -- la solicitud -- entra entero dentro de la ventana, asi que
+               todo proyecto nacia en amarillo y el semaforo dejaba de
+               distinguir.
+
+               Se avisa en el ultimo TERCIO del tramo, con un tope de 30 dias:
+               un bloque de 7 avisa con 2 de anticipacion, uno de 45 con 15, y
+               los largos con 30. Asi el amarillo significa "esto se viene" y
+               no "esto existe". */
+            ventana: Math.min(30, Math.max(2,
+                Math.round(Math.max(...lista.map((e) => e.dias || 0)) / 3))),
+            etapas: lista,
+        };
+    });
+}
+
+/**
  * El semaforo. Se calcula, no se carga: un estado que alguien pone a mano
  * dice como se siente el proyecto, no como esta.
  *
@@ -531,7 +664,7 @@ export function semaforoDe(proyecto, hitos = [], decisiones = [], hoy) {
         if (dias < 0) {
             if (h.soloAviso) { amarillo = true; porque.push(h.titulo + ': pasó sin cumplirse (cada día corre el lanzamiento)'); }
             else { rojo = true; porque.push(h.titulo + ': venció el ' + h.fecha); }
-        } else if (dias <= 30) {
+        } else if (dias <= (h.ventana ?? 30)) {
             amarillo = true;
             porque.push(h.titulo + ': vence en ' + dias + ' día' + (dias === 1 ? '' : 's'));
         }

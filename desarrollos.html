@@ -152,7 +152,8 @@ const num=v=>v===null||v===undefined?"—":String(v);
 const NAV=[{k:"lista",l:"Proyectos",i:"📋"},{k:"linea",l:"Carga por línea",i:"🏭"},
   {k:"resp",l:"Por responsable",i:"👥"},{k:"dec",l:"Decisiones",i:"⚖"},
   {k:"comp",l:"Componentes compartidos",i:"🔗"},{k:"cumpl",l:"Cumplimiento",i:"🎯"},
-  {k:"hist",l:"Historial",i:"📜"},{k:"roles",l:"Roles",i:"⚙",admin:true},
+  {k:"hist",l:"Historial",i:"📜"},{k:"plant",l:"Plantillas",i:"⏱"},
+  {k:"roles",l:"Roles",i:"⚙",admin:true},
   {k:"guia",l:"Cómo se usa",i:"❓"}];
 
 let yo=null,PERMISOS=[],CAT=null,HOY="",pagina="lista";
@@ -206,7 +207,7 @@ function render(){
       '<div class="pie"><a class="salir" href="/" style="text-decoration:none">← Volver al portal</a></div></aside>'+
     '<main class="main" id="vista"></main>';
   document.querySelectorAll("[data-ir]").forEach(b=>b.onclick=()=>{pagina=b.dataset.ir;render();});
-  ({lista:vLista,linea:vLinea,resp:vResp,dec:vDec,comp:vComp,cumpl:vCumpl,hist:vHist,roles:vRoles,guia:vGuia}[pagina]||vLista)();
+  ({lista:vLista,linea:vLinea,resp:vResp,dec:vDec,comp:vComp,cumpl:vCumpl,hist:vHist,plant:vPlant,roles:vRoles,guia:vGuia}[pagina]||vLista)();
 }
 
 function cerrarModal(){const m=$(".md-fondo");if(m)m.remove();}
@@ -382,11 +383,20 @@ function formAlta(){
       $("#calc").textContent="Elegí tipo, origen y fecha de ingreso y te muestro la fecha que sale del cálculo.";return;}
     try{
       const r=await api("/simular",{method:"POST",body:JSON.stringify({tipo,origen:ori,maquila:maq,fecha_ingreso:ing})});
+      if(!r.fecha_objetivo){$("#calc").className="ctx-help warn";
+        $("#calc").textContent="No hay plantilla cargada para "+tipo+" "+ori+". Cargala en la pantalla Plantillas.";return;}
       $("#calc").className="ctx-help ok";
-      $("#calc").innerHTML='<b>'+fd(r.fecha_objetivo)+'</b> — '+r.plazo_meses+' meses desde el ingreso.'+
-        (maq?' Ya descontados los 2 meses de arte por maquila.':'')+
+      $("#calc").innerHTML='<b>'+fd(r.fecha_objetivo)+'</b> — '+r.dias+' días ('+String(r.meses).replace(".",",")+' meses) desde el ingreso, según la plantilla.'+
+        /* Las dos cifras a la vista. Si la plantilla y el Comité no coinciden,
+           lo decimos acá y no cuando el proyecto ya está atrasado. */
+        (r.difiere!==null&&Math.abs(r.difiere)>=0.5
+          ? '<div class="aviso-dato" style="color:var(--wrn);margin-top:6px">El plazo del Comité para '+
+            esc(tipo==="Estandar"?"Estándar":tipo)+' '+esc(ori)+' es <b>'+r.panel_meses+' meses</b>: '+
+            (r.difiere>0?"la plantilla da "+String(r.difiere).replace(".",",")+" meses más"
+                        :"la plantilla da "+String(Math.abs(r.difiere)).replace(".",",")+" meses menos")+'.</div>':"")+
         '<div class="aviso-dato" style="color:inherit;margin-top:6px">'+
-        r.hitos.map(h=>esc(h.titulo)+": <b>"+fd(h.fecha)+"</b>").join(" · ")+'</div>';
+        r.bloques.map(b=>'<b>'+fd(b.hasta)+'</b> — '+esc(b.etapas.map(e=>e.etapa).join(" · "))+
+          ' <i>('+b.dias+' d'+(b.etapas.length>1?", "+b.etapas.length+" en paralelo":"")+')</i>').join("<br>")+'</div>';
       if(!$("#f-fped").value)$("#f-fped").value=r.fecha_objetivo;
     }catch(e){$("#calc").className="ctx-help bad";$("#calc").textContent=e.message;}
   };
@@ -432,6 +442,10 @@ async function abrirFicha(id){
   const porFase={};
   d.tareas.forEach(t=>{(porFase[t.fase]=porFase[t.fase]||[]).push(t);});
 
+  const etapas=d.etapas||[];
+  const porBloque={};
+  etapas.forEach(e=>{(porBloque[e.bloque]=porBloque[e.bloque]||[]).push(e);});
+
   const hitosHtml=p.hitos.length?p.hitos.map(h=>{
     const dias=h.fecha?Math.round((Date.parse(h.fecha+"T00:00:00Z")-Date.parse(hoy+"T00:00:00Z"))/86400000):null;
     const cls=h.cumplido?"ok":(dias!==null&&dias<0?(h.soloAviso?"cerca":"venc"):(dias!==null&&dias<=30?"cerca":""));
@@ -447,6 +461,32 @@ async function abrirFicha(id){
         ? '<div class="nota">Fijada en la apertura. Por la cadena de tiempos alcanzaba con el '+fd(h.calculada)+'.</div>':"")+
       '</div></div></div>';
   }).join(""):'<div class="nota">Sin fecha objetivo todavía: los hitos se cuentan hacia atrás desde ella.</div>';
+
+  /* Cuando el proyecto corre por plantilla, el hito es el BLOQUE y las etapas
+     de adentro corren juntas: se dibujan agrupadas, con la fecha una sola vez
+     y el estado por etapa. Es la diferencia con la cadena vieja, donde cada
+     eslabón era una fila suelta. */
+  const planHtml=(p.por_plantilla&&p.hitos.length)
+    ? p.hitos.map(h=>{
+        const dias=h.fecha?Math.round((Date.parse(h.fecha+"T00:00:00Z")-Date.parse(hoy+"T00:00:00Z"))/86400000):null;
+        const cls=h.cumplido?"ok":(dias!==null&&dias<0?"venc":(dias!==null&&dias<=30?"cerca":""));
+        const mias=(porBloque[Number(h.clave.replace("bloque_",""))]||[]);
+        return '<div class="hito '+cls+'" style="display:block"><div style="display:flex;gap:10px;align-items:baseline">'+
+          '<div class="f">'+fd(h.fecha)+'</div><div class="t"><b>'+esc(h.detalle)+'</b>'+
+          (h.cumplido?' <span class="bg" style="background:var(--grnL);color:var(--grn)">cumplido</span>':"")+
+          (dias!==null&&!h.cumplido?'<span class="nota"> · '+(dias<0?Math.abs(dias)+" días pasado":"en "+dias+" días")+'</span>':"")+
+          '</div></div>'+
+          mias.map(e=>'<div class="tar" style="border-bottom:0;padding:5px 0 0 0">'+
+            '<div style="flex:1"><span class="ti">'+esc(e.etapa)+'</span>'+
+            '<div class="rol">'+e.dias+' días'+(e.fecha_hecha?' · hecho '+fd(e.fecha_hecha):"")+'</div></div>'+
+            (puedeCargar()?'<select data-etapa="'+e.id+'">'+
+              ['pendiente','hecha','no_aplica'].map(x=>'<option value="'+x+'"'+(e.estado===x?" selected":"")+'>'+
+                {pendiente:"Pendiente",hecha:"Hecha",no_aplica:"No aplica"}[x]+'</option>').join("")+'</select>'
+              :'<span class="nota">'+{pendiente:"Pendiente",hecha:"Hecha",no_aplica:"No aplica"}[e.estado]+'</span>')+
+            '</div>').join("")+
+        '</div>';
+      }).join("")
+    : hitosHtml;
 
   /* Los dos topes que el proyecto fija por su cuenta. La cadena dice cuándo
      alcanza; esto dice cuándo hace falta. */
@@ -513,7 +553,7 @@ async function abrirFicha(id){
       '</div>'+
     '</div>'+
 
-    '<h3>Hitos del empaque</h3>'+hitosHtml+topesHtml+
+    '<h3>'+(p.por_plantilla?'Plan del proyecto':'Hitos del empaque')+'</h3>'+planHtml+(p.por_plantilla?'':topesHtml)+
 
     (p.decisiones.length?'<h3>Decisiones que lo traban</h3>'+p.decisiones.map(x=>
       '<div class="tar"><div style="flex:1">'+esc(x.que)+'<div class="rol">'+esc(x.tipo)+' · tope '+fd(x.fecha_tope)+'</div></div>'+
@@ -541,6 +581,10 @@ async function abrirFicha(id){
       (puedeCargar()?'<button class="btn g" id="b-estado">Cambiar estado</button>':"")+
       '<button class="btn" onclick="cerrarModal()">Cerrar</button></div>');
 
+  document.querySelectorAll("select[data-etapa]").forEach(s=>s.onchange=async()=>{
+    try{await api("/etapas/"+s.dataset.etapa,{method:"PATCH",body:JSON.stringify({estado:s.value})});
+      await cargarProyectos();abrirFicha(id);}catch(e){aviso(e.message,"bad");}
+  });
   document.querySelectorAll("select[data-t]").forEach(s=>s.onchange=async()=>{
     try{await api("/tareas/"+s.dataset.t,{method:"PATCH",body:JSON.stringify({estado:s.value})});
       await cargarProyectos();abrirFicha(id);}catch(e){aviso(e.message,"bad");}
@@ -928,6 +972,56 @@ async function vHist(){
   $("#h-p").onchange=e=>{histFiltro.proyecto=e.target.value;vHist();};
   $("#h-d").onchange=e=>{histFiltro.desde=e.target.value;vHist();};
   $("#h-h").onchange=e=>{histFiltro.hasta=e.target.value;vHist();};
+}
+
+/* ───────── Plantillas ─────────
+   Los tiempos de cada camino. Son dato, no código: se corrigen acá y la app no
+   necesita que nadie despliegue nada. Cambiarlos NO mueve la fecha de los
+   proyectos ya abiertos: cada uno se llevó su copia el día de la apertura. */
+
+async function vPlant(){
+  $("#vista").innerHTML='<h1 class="pag">Plantillas</h1><p class="pag-sub">Cargando…</p>';
+  let d;try{d=await api("/plantillas");}catch(e){return aviso(e.message,"bad");}
+  const lejos=d.caminos.filter(c=>c.difiere!==null&&Math.abs(c.difiere)>=1);
+  $("#vista").innerHTML=
+    '<h1 class="pag">Plantillas: los tiempos de cada camino</h1>'+
+    '<p class="pag-sub">Las etapas del <b>mismo bloque corren en paralelo</b>; los bloques van uno detrás de otro. '+
+      'La duración del proyecto es la suma, bloque por bloque, de la etapa más larga. De acá sale la fecha objetivo.<br>'+
+      'Editar un tiempo <b>no mueve la fecha de los proyectos ya abiertos</b>: cada uno se llevó su copia el día de la apertura, '+
+      'y su fecha es un compromiso, no un cálculo que se rehace.</p>'+
+    (lejos.length?'<div class="ctx-help warn"><b>'+lejos.length+' camino'+(lejos.length===1?"":"s")+
+      ' se apartan un mes o más del plazo del Comité.</b> No es un error: son dos fuentes sobre el mismo dato y '+
+      'la app no elige una por su cuenta. Lo que sí conviene es decidir cuál vale.</div>':"")+
+    d.caminos.map(c=>
+      '<div class="card"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:baseline">'+
+        '<b style="font-size:15px">'+esc(c.tipo==="Estandar"?"Estándar":c.tipo)+' · '+esc(c.origen)+'</b>'+
+        '<span class="nota"><b>'+c.dias+' días</b> ('+String(c.meses).replace(".",",")+' meses)'+
+        (c.panel_meses!=null?' · el Comité dice '+c.panel_meses+' m'+
+          (c.difiere!==null&&Math.abs(c.difiere)>=0.5
+            ? ' <span style="color:var(--wrn);font-weight:700">('+(c.difiere>0?"+":"")+String(c.difiere).replace(".",",")+' m)</span>':''):"")+
+        '</span></div>'+
+        c.bloques.map(b=>
+          '<div style="margin-top:10px;border-left:3px solid var(--brd);padding-left:10px">'+
+          '<div class="nota">Bloque '+b.bloque+' — dura <b>'+b.dias+' días</b>'+
+            (b.etapas.length>1?' (la más larga de '+b.etapas.length+' en paralelo)':'')+
+            ' · acumulado '+b.hasta+' d</div>'+
+          b.etapas.map(e=>'<div class="tar">'+
+            '<div style="flex:1">'+esc(e.etapa)+'</div>'+
+            (esAdmin()
+              ? '<input class="in" type="number" min="0" style="width:80px" value="'+e.dias+'" data-dias="'+e.id+'">'+
+                '<input class="in" type="number" min="0" style="width:60px" value="'+e.bloque+'" data-bloq="'+e.id+'" title="Bloque">'
+              : '<span class="nota">'+e.dias+' d · bloque '+e.bloque+'</span>')+
+            '</div>').join("")+
+          '</div>').join("")+
+      '</div>').join("")+
+    (esAdmin()?'<div class="nota">Los cambios se guardan al salir del campo.</div>':"");
+
+  const guardar=async(id,campo,valor)=>{
+    try{await api("/plantillas/"+id,{method:"PUT",body:JSON.stringify({[campo]:Number(valor)})});vPlant();}
+    catch(e){aviso(e.message,"bad");}
+  };
+  document.querySelectorAll("[data-dias]").forEach(i=>i.onchange=()=>guardar(i.dataset.dias,"dias",i.value));
+  document.querySelectorAll("[data-bloq]").forEach(i=>i.onchange=()=>guardar(i.dataset.bloq,"bloque",i.value));
 }
 
 /* ───────── Roles ───────── */

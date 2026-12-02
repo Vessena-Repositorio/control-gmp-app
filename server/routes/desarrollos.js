@@ -28,7 +28,8 @@ import {
     PLAZOS, DESCUENTO_MAQUILA, TIPOS, ORIGENES, ESTADOS, ESTADOS_ACTIVOS,
     CADENAS, LINEAS, LINEAS_EXIGIDAS, MESES_AVISO_LINEA, MOTIVOS_REPROGRAMACION,
     TIPOS_DECISION, FASES, TOPES_PROPIOS, ARTE_MESES, tareasDe, plazoDe, fechaObjetivoCalculada,
-    hitosDe, semaforoDe, avisoLinea, diasEntre, mesDe,
+    hitosDe, hitosDeEtapas, semaforoDe, avisoLinea, diasEntre, mesDe,
+    bloquesDe, duracionDe, etapasConFecha, sumarDias,
 } from '../lib/desarrollos-reglas.js';
 
 export const rutasDesarrollos = Router();
@@ -95,6 +96,46 @@ function loQueFaltaParaAbrir(p) {
     return falta;
 }
 
+/** Las etapas de la plantilla de un tipo y origen, en orden. */
+async function plantillaDe(tipo, origen, cliente) {
+    const q = cliente ? cliente.query.bind(cliente) : consultar;
+    const { rows } = await q(
+        `SELECT orden, bloque, etapa, dias, aplica, rol FROM des_plantillas
+          WHERE tipo = $1 AND origen = $2 AND aplica ORDER BY bloque, orden`,
+        [tipo, origen]
+    );
+    return rows;
+}
+
+/**
+ * Cuanto dura el proyecto segun su plantilla, en dias, y la fecha objetivo que
+ * sale de eso. Null si todavia no esta clasificado o no hay plantilla.
+ */
+async function porPlantilla(p, cliente) {
+    if (!p.tipo || !p.origen) return { dias: null, fecha: null, etapas: [] };
+    const etapas = await plantillaDe(p.tipo, p.origen, cliente);
+    const dias = duracionDe(etapas);
+    return {
+        dias,
+        fecha: (dias !== null && p.fecha_ingreso) ? sumarDias(p.fecha_ingreso, dias) : null,
+        etapas,
+    };
+}
+
+/** Copia la plantilla al proyecto, con las fechas ya resueltas. */
+async function crearEtapas(cliente, proyecto, etapasPlantilla) {
+    const conFecha = etapasConFecha(proyecto.fecha_ingreso, etapasPlantilla);
+    for (const e of conFecha) {
+        await cliente.query(
+            `INSERT INTO des_proyecto_etapas (proyecto_id, orden, bloque, etapa, dias, fecha_fin)
+             VALUES ($1,$2,$3,$4,$5,$6)
+             ON CONFLICT (proyecto_id, orden) DO NOTHING`,
+            [proyecto.id, e.orden, e.bloque, e.etapa, e.dias, e.fecha_fin]
+        );
+    }
+    return conFecha.length;
+}
+
 /** Crea los entregables que le tocan al proyecto segun su clasificacion. */
 async function crearTareas(cliente, proyecto) {
     const tareas = tareasDe(proyecto);
@@ -111,8 +152,8 @@ async function crearTareas(cliente, proyecto) {
 
 /** Tareas, decisiones y componentes de varios proyectos, en tres consultas. */
 async function contexto(ids) {
-    if (!ids.length) return { tareas: new Map(), decisiones: new Map(), componentes: new Map() };
-    const [t, d, c] = await Promise.all([
+    if (!ids.length) return { tareas: new Map(), decisiones: new Map(), componentes: new Map(), etapas: new Map() };
+    const [t, d, c, e] = await Promise.all([
         consultar(`SELECT * FROM des_tareas WHERE proyecto_id = ANY($1) ORDER BY orden`, [ids]),
         consultar(
             `SELECT d.*, dp.proyecto_id
@@ -124,6 +165,8 @@ async function contexto(ids) {
                FROM des_componentes c
                JOIN des_componente_proyectos cp ON cp.componente_id = c.id
               WHERE cp.proyecto_id = ANY($1)`, [ids]),
+        consultar(`SELECT * FROM des_proyecto_etapas WHERE proyecto_id = ANY($1)
+                    ORDER BY bloque, orden`, [ids]),
     ]);
     const agrupar = (filas) => {
         const m = new Map();
@@ -133,21 +176,42 @@ async function contexto(ids) {
         }
         return m;
     };
-    return { tareas: agrupar(t.rows), decisiones: agrupar(d.rows), componentes: agrupar(c.rows) };
+    const etapas = agrupar(e.rows.map((x) => ({ ...x, fecha_fin: comoDia(x.fecha_fin) || null,
+                                                fecha_hecha: comoDia(x.fecha_hecha) || null })));
+    return { tareas: agrupar(t.rows), decisiones: agrupar(d.rows),
+             componentes: agrupar(c.rows), etapas };
 }
 
 /** Le agrega a un proyecto lo que se calcula: hitos, semaforo, proximo hito. */
-function resolver(p, tareas, decisiones, componentes, hoy) {
-    const hitos = hitosDe(p, tareas);
+function resolver(p, tareas, decisiones, componentes, hoy, etapas) {
+    /* Los proyectos abiertos desde la 086 corren por plantilla: sus hitos son
+       los bloques, con estado propio. Los anteriores no tienen etapas, asi que
+       siguen con los hitos de la cadena de empaque. Convivir es a proposito:
+       reescribirle el plan a un proyecto en curso seria cambiarle el
+       compromiso por un calculo nuevo. */
+    const hitos = (etapas && etapas.length) ? hitosDeEtapas(p, etapas) : hitosDe(p, tareas);
     const dec = (decisiones || []).map((d) => ({ ...d, fecha_tope: comoDia(d.fecha_tope) }));
     const semaforo = semaforoDe(p, hitos, dec, hoy);
     const pendientes = hitos.filter((h) => !h.cumplido && h.fecha);
     const proximo = pendientes.sort((a, b) => a.fecha.localeCompare(b.fecha))[0] || null;
     const objetivo = p.fecha_objetivo_actual || p.fecha_objetivo;
 
+    const diasPlantilla = (etapas && etapas.length)
+        ? Math.max(0, ...etapas.map((e) => diasEntre(p.fecha_ingreso, e.fecha_fin) ?? 0))
+        : null;
+    const plazoPanel = plazoDe(p);
+
     return {
         ...p,
-        plazo_meses: plazoDe(p),
+        plazo_meses: plazoPanel,
+        // Lo que dura segun su plantilla, y cuanto se aparta del plazo del
+        // Comite. Las dos cifras a la vista: ninguna manda sobre la otra en
+        // silencio.
+        dias_plantilla: diasPlantilla,
+        meses_plantilla: diasPlantilla === null ? null : Math.round(diasPlantilla / 30.44 * 10) / 10,
+        difiere_del_panel: (diasPlantilla !== null && plazoPanel !== null)
+            ? Math.round((diasPlantilla / 30.44 - plazoPanel) * 10) / 10 : null,
+        por_plantilla: !!(etapas && etapas.length),
         hitos,
         semaforo: semaforo.color,
         porque: semaforo.porque,
@@ -196,19 +260,33 @@ rutasDesarrollos.get('/sesion', leer, async (req, res, next) => {
 });
 
 /** Que fecha saldria con esta clasificacion, para mostrarla mientras se carga. */
-rutasDesarrollos.post('/simular', leer, (req, res) => {
-    const p = {
-        tipo: texto(req.body?.tipo, 20),
-        origen: texto(req.body?.origen, 20),
-        maquila: booleano(req.body?.maquila),
-        fecha_ingreso: aFecha(req.body?.fecha_ingreso),
-    };
-    res.json({
-        ok: true,
-        plazo_meses: plazoDe(p),
-        fecha_objetivo: fechaObjetivoCalculada(p),
-        hitos: hitosDe({ ...p, fecha_objetivo_actual: fechaObjetivoCalculada(p) }, []),
-    });
+rutasDesarrollos.post('/simular', leer, async (req, res, next) => {
+    try {
+        const p = {
+            tipo: texto(req.body?.tipo, 20),
+            origen: texto(req.body?.origen, 20),
+            maquila: booleano(req.body?.maquila),
+            fecha_ingreso: aFecha(req.body?.fecha_ingreso),
+        };
+        const plan = await porPlantilla(p);
+        const panel = plazoDe(p);
+        res.json({
+            ok: true,
+            dias: plan.dias,
+            meses: plan.dias === null ? null : Math.round(plan.dias / 30.44 * 10) / 10,
+            fecha_objetivo: plan.fecha,
+            bloques: bloquesDe(plan.etapas).map((b) => ({
+                bloque: b.bloque, dias: b.dias,
+                hasta: p.fecha_ingreso ? sumarDias(p.fecha_ingreso, b.hasta) : null,
+                etapas: b.etapas.map((e) => ({ etapa: e.etapa, dias: e.dias })),
+            })),
+            // El plazo del Comite, al lado, para que la diferencia se vea al
+            // momento de abrir y no tres meses despues.
+            panel_meses: panel ?? null,
+            difiere: (plan.dias !== null && panel != null)
+                ? Math.round((plan.dias / 30.44 - panel) * 10) / 10 : null,
+        });
+    } catch (err) { next(err); }
 });
 
 // ─── Proyectos ──────────────────────────────────────────────────────────────
@@ -224,7 +302,7 @@ rutasDesarrollos.get('/proyectos', leer, async (_req, res, next) => {
             ok: true,
             hoy,
             proyectos: proyectos.map((p) => resolver(
-                p, ctx.tareas.get(p.id), ctx.decisiones.get(p.id), ctx.componentes.get(p.id), hoy)),
+                p, ctx.tareas.get(p.id), ctx.decisiones.get(p.id), ctx.componentes.get(p.id), hoy, ctx.etapas.get(p.id))),
         });
     } catch (err) { next(err); }
 });
@@ -249,7 +327,8 @@ rutasDesarrollos.get('/proyectos/:id', leer, async (req, res, next) => {
         ]);
         res.json({
             ok: true, hoy,
-            proyecto: resolver(p, tareas, ctx.decisiones.get(id), ctx.componentes.get(id), hoy),
+            proyecto: resolver(p, tareas, ctx.decisiones.get(id), ctx.componentes.get(id), hoy, ctx.etapas.get(id)),
+            etapas: ctx.etapas.get(id) || [],
             tareas,
             reprogramaciones: reprog.rows.map((r) => ({
                 ...r, fecha_anterior: comoDia(r.fecha_anterior) || null,
@@ -287,7 +366,10 @@ rutasDesarrollos.post('/proyectos', cargar, async (req, res, next) => {
         };
 
         const falta = loQueFaltaParaAbrir(datos);
-        const calculada = falta.length ? null : fechaObjetivoCalculada(datos);
+        // La fecha sale de la plantilla: suma de bloques, con las etapas de
+        // cada bloque corriendo en paralelo.
+        const plan = falta.length ? { dias: null, fecha: null, etapas: [] } : await porPlantilla(datos);
+        const calculada = plan.fecha;
 
         // Una fecha distinta de la calculada no se rechaza: se acepta y queda
         // marcada como excepcion desde el dia uno, con su justificacion. Esa
@@ -316,14 +398,18 @@ rutasDesarrollos.post('/proyectos', cargar, async (req, res, next) => {
                  quien(req), req.usuario?.id || null]
             );
             const p = rows[0];
-            if (!falta.length) await crearTareas(cliente, p);
+            if (!falta.length) {
+                await crearTareas(cliente, p);
+                await crearEtapas(cliente, aPantalla(p), plan.etapas);
+            }
             return p;
         });
 
         await anotar(req, creado.id, 'alta',
             falta.length ? 'Queda en Solicitud, falta: ' + falta.join(', ')
-                         : 'Abierto con fecha objetivo ' + objetivo);
-        res.json({ ok: true, proyecto: aPantalla(creado), falta });
+                         : 'Abierto con fecha objetivo ' + objetivo +
+                           ' (' + plan.dias + ' días de plantilla)');
+        res.json({ ok: true, proyecto: aPantalla(creado), falta, dias_plantilla: plan.dias });
     } catch (err) { next(err); }
 });
 
@@ -354,6 +440,7 @@ rutasDesarrollos.put('/proyectos/:id', cargar, async (req, res, next) => {
             costo_objetivo: b.costo_objetivo === undefined ? antes.costo_objetivo : texto(b.costo_objetivo, 500),
             forecast: b.forecast === undefined ? antes.forecast : texto(b.forecast, 500),
             notas: b.notas === undefined ? antes.notas : texto(b.notas, 4000),
+            migracion: b.migracion === undefined ? antes.migracion : booleano(b.migracion),
         };
 
         // La clasificacion manda sobre el plazo: si cambia, la fecha original
@@ -364,7 +451,9 @@ rutasDesarrollos.put('/proyectos/:id', cargar, async (req, res, next) => {
         const { rows: cuantasReprog } = await consultar(
             `SELECT count(*)::int AS n FROM des_reprogramaciones WHERE proyecto_id = $1`, [id]);
         const recalcular = clasificacionCambio && cuantasReprog[0].n === 0 && !antes.excepcion_motivo;
-        const nuevaObjetivo = recalcular ? fechaObjetivoCalculada(datos) : antes.fecha_objetivo;
+        // Si la clasificacion cambia, cambia la plantilla y con ella la fecha.
+        const planNuevo = recalcular ? await porPlantilla(datos) : null;
+        const nuevaObjetivo = recalcular ? planNuevo.fecha : antes.fecha_objetivo;
         const nuevaActual = recalcular ? nuevaObjetivo : antes.fecha_objetivo_actual;
 
         const actualizado = await enTransaccion(async (cliente) => {
@@ -373,19 +462,27 @@ rutasDesarrollos.put('/proyectos/:id', cargar, async (req, res, next) => {
                     nombre = $2, marca = $3, tipo = $4, origen = $5, maquila = $6,
                     varia_activo = $7, fecha_ingreso = $8, linea = $9,
                     precio_posicion = $10, costo_objetivo = $11, forecast = $12, notas = $13,
-                    fecha_objetivo = $14, fecha_objetivo_actual = $15,
+                    fecha_objetivo = $14, fecha_objetivo_actual = $15, migracion = $17,
                     actualizado_en = now(), actualizado_por = $16
                   WHERE id = $1 RETURNING *`,
                 [id, datos.nombre, datos.marca, datos.tipo, datos.origen, datos.maquila,
                  datos.varia_activo, datos.fecha_ingreso, datos.linea, datos.precio_posicion,
                  datos.costo_objetivo, datos.forecast, datos.notas,
-                 nuevaObjetivo, nuevaActual, quien(req)]
+                 nuevaObjetivo, nuevaActual, quien(req), datos.migracion]
             );
             const p = r[0];
             // Si la clasificacion ahora exige entregables que antes no -- un
             // Estandar que pasa a variar el activo y suma estabilidad -- se
             // agregan. Los que estaban quedan como estan.
             if (p.estado !== 'Solicitud') await crearTareas(cliente, p);
+            /* Cambio de clasificacion = otra plantilla. Las etapas viejas ya
+               no describen este proyecto, asi que se rehacen. Se pierde el
+               estado de las que estaban hechas, y es correcto: eran las etapas
+               de otro camino. */
+            if (recalcular && planNuevo && planNuevo.etapas.length) {
+                await cliente.query(`DELETE FROM des_proyecto_etapas WHERE proyecto_id = $1`, [id]);
+                await crearEtapas(cliente, aPantalla(p), planNuevo.etapas);
+            }
             return p;
         });
 
@@ -414,7 +511,9 @@ rutasDesarrollos.post('/proyectos/:id/abrir', cargar, async (req, res, next) => 
         const falta = loQueFaltaParaAbrir(p);
         if (falta.length) throw fallo(400, 'Todavía falta: ' + falta.join(', ') + '.');
 
-        const objetivo = fechaObjetivoCalculada(p);
+        const plan = await porPlantilla(p);
+        if (!plan.fecha) throw fallo(400, 'No hay plantilla cargada para ' + p.tipo + ' ' + p.origen + '.');
+        const objetivo = plan.fecha;
         const resultado = await enTransaccion(async (cliente) => {
             const { rows: r } = await cliente.query(
                 `UPDATE des_proyectos SET estado = 'Desarrollo', fecha_objetivo = $2,
@@ -423,13 +522,15 @@ rutasDesarrollos.post('/proyectos/:id/abrir', cargar, async (req, res, next) => 
                 [id, objetivo, quien(req)]
             );
             const cuantas = await crearTareas(cliente, r[0]);
-            return { proyecto: r[0], cuantas };
+            const etapas = await crearEtapas(cliente, aPantalla(r[0]), plan.etapas);
+            return { proyecto: r[0], cuantas, etapas };
         });
 
         await anotar(req, id, 'apertura',
-            'Fecha objetivo ' + objetivo + ' (' + plazoDe(p) + ' meses) · ' +
-            resultado.cuantas + ' entregables creados');
-        res.json({ ok: true, proyecto: aPantalla(resultado.proyecto), tareas: resultado.cuantas });
+            'Fecha objetivo ' + objetivo + ' (' + plan.dias + ' días de plantilla) · ' +
+            resultado.cuantas + ' entregables y ' + resultado.etapas + ' etapas creadas');
+        res.json({ ok: true, proyecto: aPantalla(resultado.proyecto),
+                   tareas: resultado.cuantas, etapas: resultado.etapas, dias_plantilla: plan.dias });
     } catch (err) { next(err); }
 });
 
@@ -592,6 +693,115 @@ rutasDesarrollos.patch('/tareas/:id', cargar, async (req, res, next) => {
         await anotar(req, rows[0].proyecto_id, 'tarea',
             rows[0].titulo + ' → ' + estado);
         res.json({ ok: true, tarea: rows[0] });
+    } catch (err) { next(err); }
+});
+
+// ─── Etapas del proyecto ────────────────────────────────────────────────────
+
+rutasDesarrollos.patch('/etapas/:id', cargar, async (req, res, next) => {
+    try {
+        const id = Number(req.params.id);
+        const b = req.body || {};
+        const estado = ['pendiente', 'hecha', 'no_aplica'].includes(b.estado) ? b.estado : null;
+        if (!estado) throw fallo(400, 'Estado de etapa desconocido.');
+        const reloj = await relojLocal();
+        const hecha = estado === 'hecha' ? (aFecha(b.fecha_hecha) || comoDia(reloj.hoy)) : null;
+        const { rows } = await consultar(
+            `UPDATE des_proyecto_etapas SET estado = $2, fecha_hecha = $3,
+                    comentario = COALESCE($4, comentario),
+                    actualizado_en = now(), actualizado_por = $5
+              WHERE id = $1 RETURNING *`,
+            [id, estado, hecha, texto(b.comentario, 1000), quien(req)]
+        );
+        if (!rows.length) throw fallo(404, 'No existe esa etapa.');
+        await anotar(req, rows[0].proyecto_id, 'etapa', rows[0].etapa + ' → ' + estado);
+        res.json({ ok: true, etapa: rows[0] });
+    } catch (err) { next(err); }
+});
+
+// ─── Plantillas ─────────────────────────────────────────────────────────────
+//
+// Los tiempos son dato y se corrigen desde la pantalla. Cambiarlos NO mueve
+// la fecha de los proyectos ya abiertos: cada uno se llevo su copia el dia de
+// la apertura, y su fecha es un compromiso, no un calculo que se rehace.
+
+rutasDesarrollos.get('/plantillas', leer, async (_req, res, next) => {
+    try {
+        const { rows } = await consultar(
+            `SELECT * FROM des_plantillas ORDER BY tipo, origen, bloque, orden`);
+        const caminos = [];
+        for (const tipo of TIPOS) {
+            for (const origen of ORIGENES) {
+                const etapas = rows.filter((r) => r.tipo === tipo && r.origen === origen);
+                if (!etapas.length) continue;
+                const bloques = bloquesDe(etapas);
+                const dias = duracionDe(etapas);
+                const panel = PLAZOS[tipo] ? PLAZOS[tipo][origen] : null;
+                caminos.push({
+                    tipo, origen, etapas, bloques, dias,
+                    meses: dias === null ? null : Math.round(dias / 30.44 * 10) / 10,
+                    panel_meses: panel ?? null,
+                    // La diferencia contra lo que fijo el Comite, dicha y no
+                    // escondida: son dos fuentes sobre el mismo dato.
+                    difiere: (dias !== null && panel != null)
+                        ? Math.round((dias / 30.44 - panel) * 10) / 10 : null,
+                });
+            }
+        }
+        res.json({ ok: true, caminos });
+    } catch (err) { next(err); }
+});
+
+rutasDesarrollos.put('/plantillas/:id', administrar, async (req, res, next) => {
+    try {
+        const id = Number(req.params.id);
+        const b = req.body || {};
+        const dias = b.dias === undefined ? null : Math.max(0, Math.round(Number(b.dias) || 0));
+        const bloque = b.bloque === undefined ? null : Math.max(0, Math.round(Number(b.bloque) || 0));
+        const { rows } = await consultar(
+            `UPDATE des_plantillas SET
+                etapa = COALESCE($2, etapa),
+                dias = COALESCE($3, dias),
+                bloque = COALESCE($4, bloque),
+                aplica = COALESCE($5, aplica),
+                actualizado_en = now(), actualizado_por = $6
+              WHERE id = $1 RETURNING *`,
+            [id, texto(b.etapa, 200), dias, bloque,
+             b.aplica === undefined ? null : !!b.aplica, quien(req)]
+        );
+        if (!rows.length) throw fallo(404, 'No existe esa etapa de plantilla.');
+        await anotar(req, null, 'plantilla',
+            rows[0].tipo + ' ' + rows[0].origen + ' · ' + rows[0].etapa + ': ' +
+            rows[0].dias + ' días, bloque ' + rows[0].bloque);
+        res.json({ ok: true, etapa: rows[0] });
+    } catch (err) { next(err); }
+});
+
+rutasDesarrollos.post('/plantillas', administrar, async (req, res, next) => {
+    try {
+        const b = req.body || {};
+        if (!TIPOS.includes(b.tipo) || !ORIGENES.includes(b.origen)) throw fallo(400, 'Tipo u origen desconocido.');
+        const etapa = texto(b.etapa, 200);
+        if (!etapa) throw fallo(400, 'Falta el nombre de la etapa.');
+        const { rows: ult } = await consultar(
+            `SELECT COALESCE(max(orden), 0) AS n FROM des_plantillas WHERE tipo = $1 AND origen = $2`,
+            [b.tipo, b.origen]);
+        const { rows } = await consultar(
+            `INSERT INTO des_plantillas (tipo, origen, orden, etapa, dias, bloque, actualizado_en, actualizado_por)
+             VALUES ($1,$2,$3,$4,$5,$6, now(), $7) RETURNING *`,
+            [b.tipo, b.origen, ult[0].n + 1, etapa,
+             Math.max(0, Math.round(Number(b.dias) || 0)),
+             Math.max(0, Math.round(Number(b.bloque) || 0)), quien(req)]
+        );
+        res.json({ ok: true, etapa: rows[0] });
+    } catch (err) { next(err); }
+});
+
+rutasDesarrollos.delete('/plantillas/:id', administrar, async (req, res, next) => {
+    try {
+        const { rowCount } = await consultar(`DELETE FROM des_plantillas WHERE id = $1`, [Number(req.params.id)]);
+        if (!rowCount) throw fallo(404, 'No existe esa etapa de plantilla.');
+        res.json({ ok: true });
     } catch (err) { next(err); }
 });
 
@@ -834,6 +1044,7 @@ rutasDesarrollos.get('/cumplimiento', leer, async (_req, res, next) => {
                        FROM des_reprogramaciones r WHERE r.proyecto_id = p.id) AS reprogramaciones
                FROM des_proyectos p
               WHERE p.estado = 'Cumplido' AND p.fecha_lanzamiento IS NOT NULL
+                AND NOT p.migracion
               ORDER BY p.fecha_lanzamiento DESC`
         );
         const lanzados = rows.map((row) => {
