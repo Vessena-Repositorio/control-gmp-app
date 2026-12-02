@@ -71,8 +71,23 @@ export const CADENAS = [
       eslabones: [['Trámite', 2]], total: 2 },
 ];
 
-// Cuanto antes de la fecha objetivo tiene que estar cada hito. Sale de la
-// cadena de empaque: local 5 m, importado 7 m, mas el medio mes de cierre.
+/**
+ * Cuanto antes de la fecha objetivo tiene que estar cada hito. Sale de la
+ * cadena de empaque: local 5 m (arte 2, clise 1, produccion 2), importado 7 m
+ * (arte 2, produccion 1, embarque 4), mas el medio mes de cierre.
+ *
+ * Cada eslabon tiene su fecha propia, no una fecha compartida. Al principio el
+ * arte y la OC eran un solo hito -- "Arte definido y OC emitida" -- y eso
+ * escondia cual de los dos era el que fallaba (Claudia, 02/12/2026: "el arte
+ * definido debe tener su propia fecha luego OC etc").
+ *
+ * Por la cadena, el arte y la OC caen el mismo dia: la orden sale el dia que
+ * el arte cierra. Por eso la OC admite una fecha propia, cargada en la
+ * apertura (`override`): las condiciones que la frenan -- presupuesto sin
+ * recibir, pago del cliente, minimo de compra -- fueron la causa de atraso mas
+ * repetida de 2026, y adelantar ese tope es lo que da margen para resolverlas
+ * antes de que el lead time del proveedor arranque.
+ */
 const HITOS_DEF = [
     {
         clave: 'inicio_arte',
@@ -88,12 +103,33 @@ const HITOS_DEF = [
         enMaquila: false,
     },
     {
-        clave: 'arte_oc',
-        titulo: 'Arte definido y OC de empaque y clisé emitida',
-        detalle: 'Si esto no sale, se pierde la cadena completa de empaque',
+        clave: 'arte_definido',
+        titulo: 'Arte definido',
+        detalle: 'Sin el arte cerrado no arranca el clisé ni la producción del empaque',
         antes: { local: 3.5, importado: 5.5 },
-        claves: ['arte_definido', 'oc_empaque'],
-        enMaquila: true,   // el arte no aplica, la OC si
+        claves: ['arte_definido'],
+        enMaquila: false,              // en maquila el arte lo da el cliente
+        override: 'fecha_tope_arte',
+    },
+    {
+        clave: 'oc_empaque',
+        titulo: 'OC de empaque y clisé emitida',
+        detalle: 'Acá arranca el lead time del proveedor: 3 meses local, 5 importado',
+        antes: { local: 3.5, importado: 5.5 },
+        claves: ['oc_empaque'],
+        enMaquila: true,               // el arte no aplica, la OC si
+        override: 'fecha_tope_oc',
+    },
+    {
+        clave: 'clise',
+        titulo: 'Clisé comprado, etiquetas a imprimir',
+        detalle: 'Un mes de clisé y dos de producción antes de que el material salga',
+        antes: { local: 2.5 },
+        claves: ['clise'],
+        enMaquila: true,
+        // El empaque importado no lleva clise: su cadena es arte, produccion y
+        // embarque.
+        soloSi: (p) => p.origen !== 'importado',
     },
     {
         clave: 'material',
@@ -104,6 +140,11 @@ const HITOS_DEF = [
         enMaquila: true,
     },
 ];
+
+/** Los hitos que admiten una fecha propia, cargada en la apertura. */
+export const TOPES_PROPIOS = HITOS_DEF
+    .filter((h) => h.override)
+    .map((h) => ({ clave: h.clave, titulo: h.titulo, campo: h.override }));
 
 // ─── Lineas de envasado ─────────────────────────────────────────────────────
 //
@@ -399,22 +440,39 @@ export function hitosDe(proyecto, tareas = []) {
 
     return HITOS_DEF
         .filter((h) => (proyecto.maquila ? h.enMaquila : true))
+        .filter((h) => (h.soloSi ? h.soloSi(proyecto) : true))
+        .filter((h) => h.antes[proyecto.origen] !== undefined)
         .map((h) => {
             const claves = h.claves.filter((c) => hechas.has(c));
             const cumplido = claves.length > 0 &&
                 claves.every((c) => hechas.get(c) === 'hecha' || hechas.get(c) === 'no_aplica');
+            const calculada = sumarMeses(objetivo, -h.antes[proyecto.origen]);
+            // La fecha que alguien fijo en la apertura le gana a la que sale
+            // de la cadena: la cadena dice cuando alcanza, la apertura cuando
+            // hace falta.
+            const propia = h.override ? (proyecto[h.override] || null) : null;
             return {
                 clave: h.clave,
                 titulo: h.titulo,
                 detalle: h.detalle,
                 soloAviso: !!h.soloAviso,
-                fecha: sumarMeses(objetivo, -h.antes[proyecto.origen]),
+                fecha: propia || calculada,
+                calculada,
+                propia,
+                editable: h.override || null,
                 cumplido,
                 // Si no queda ningun entregable que lo respalde, el hito no se
                 // puede evaluar: se dice, no se da por cumplido.
                 evaluable: claves.length > 0,
             };
-        });
+        })
+        /* Por fecha, no por orden de la cadena. Sin fechas propias las dos
+           coinciden, pero en cuanto alguien adelanta el tope de la OC la
+           cadena deja de estar en orden cronologico y la lista se lee mal: se
+           veria 17 de agosto, despues 1 de agosto. El empate -- arte y OC el
+           mismo dia -- mantiene el orden de la cadena, que ahi si es el que
+           manda: primero se cierra el arte y recien despues sale la orden. */
+        .sort((a, b) => String(a.fecha || '').localeCompare(String(b.fecha || '')));
 }
 
 /**

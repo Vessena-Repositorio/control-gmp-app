@@ -435,11 +435,34 @@ async function abrirFicha(id){
   const hitosHtml=p.hitos.length?p.hitos.map(h=>{
     const dias=h.fecha?Math.round((Date.parse(h.fecha+"T00:00:00Z")-Date.parse(hoy+"T00:00:00Z"))/86400000):null;
     const cls=h.cumplido?"ok":(dias!==null&&dias<0?(h.soloAviso?"cerca":"venc"):(dias!==null&&dias<=30?"cerca":""));
-    return '<div class="hito '+cls+'"><div class="f">'+fd(h.fecha)+'</div><div class="t">'+
+    return '<div class="hito '+cls+'"><div class="f">'+fd(h.fecha)+
+      (h.propia?'<div class="nota" style="font-weight:400">fijada</div>':"")+'</div><div class="t">'+
       '<b>'+esc(h.titulo)+'</b>'+(h.cumplido?' <span class="bg" style="background:var(--grnL);color:var(--grn)">cumplido</span>':"")+
       '<div class="d">'+esc(h.detalle)+(dias!==null&&!h.cumplido?" · "+(dias<0?Math.abs(dias)+" días pasado":"en "+dias+" días"):"")+
-      (h.soloAviso?' · <i>aviso, no vencimiento: pasada esta fecha cada día de demora corre el lanzamiento</i>':"")+'</div></div></div>';
+      (h.soloAviso?' · <i>aviso, no vencimiento: pasada esta fecha cada día de demora corre el lanzamiento</i>':"")+
+      /* Cuando la fecha la puso alguien, se dice cuál era la de la cadena: así
+         se ve de cuánto es el margen que se dio, y no queda como si la app
+         hubiera calculado eso. */
+      (h.propia&&h.calculada&&h.propia!==h.calculada
+        ? '<div class="nota">Fijada en la apertura. Por la cadena de tiempos alcanzaba con el '+fd(h.calculada)+'.</div>':"")+
+      '</div></div></div>';
   }).join(""):'<div class="nota">Sin fecha objetivo todavía: los hitos se cuentan hacia atrás desde ella.</div>';
+
+  /* Los dos topes que el proyecto fija por su cuenta. La cadena dice cuándo
+     alcanza; esto dice cuándo hace falta. */
+  const editables=p.hitos.filter(h=>h.editable);
+  const topesHtml=(puedeCargar()&&editables.length)
+    ? '<h3>Fechas tope que fija el proyecto</h3>'+
+      '<div class="ctx-help">Es el entregable <b>"Fecha tope de definición de arte y de emisión de OC"</b> de la Apertura. '+
+      'La cadena de tiempos dice cuándo <i>alcanza</i>; acá se pone cuándo <i>hace falta</i>. Las condiciones que frenan la orden '+
+      '—presupuesto sin recibir, pago del cliente, mínimo de compra— fueron la causa de atraso más repetida de 2026: adelantar el tope '+
+      'es lo que da margen para resolverlas antes de que arranque el lead time del proveedor. Vacío = se usa la calculada.</div>'+
+      '<div class="dos">'+editables.map(h=>
+        '<label class="fd"><span>'+esc(h.titulo)+'</span>'+
+        '<input class="in" type="date" data-tope="'+esc(h.editable)+'" value="'+esc(h.propia||"")+'">'+
+        '<div class="aviso-dato">Por la cadena: '+fd(h.calculada)+'</div></label>').join("")+'</div>'+
+      '<button class="btn g" id="b-topes">Guardar las fechas tope</button>'
+    : "";
 
   const tareasHtml=CAT.fases.filter(f=>porFase[f]).map(f=>
     '<div class="fase"><b>'+esc(f)+'</b>'+porFase[f].map(t=>
@@ -490,7 +513,7 @@ async function abrirFicha(id){
       '</div>'+
     '</div>'+
 
-    '<h3>Hitos del empaque</h3>'+hitosHtml+
+    '<h3>Hitos del empaque</h3>'+hitosHtml+topesHtml+
 
     (p.decisiones.length?'<h3>Decisiones que lo traban</h3>'+p.decisiones.map(x=>
       '<div class="tar"><div style="flex:1">'+esc(x.que)+'<div class="rol">'+esc(x.tipo)+' · tope '+fd(x.fecha_tope)+'</div></div>'+
@@ -522,6 +545,15 @@ async function abrirFicha(id){
     try{await api("/tareas/"+s.dataset.t,{method:"PATCH",body:JSON.stringify({estado:s.value})});
       await cargarProyectos();abrirFicha(id);}catch(e){aviso(e.message,"bad");}
   });
+  if($("#b-topes"))$("#b-topes").onclick=async()=>{
+    const cuerpo={};
+    document.querySelectorAll("[data-tope]").forEach(i=>{cuerpo[i.dataset.tope]=i.value||null;});
+    try{
+      const r=await api("/proyectos/"+id+"/topes",{method:"POST",body:JSON.stringify(cuerpo)});
+      await cargarProyectos();abrirFicha(id);
+      if(r.aviso)aviso(r.aviso,"warn");
+    }catch(e){aviso(e.message,"bad");}
+  };
   if($("#b-abrir"))$("#b-abrir").onclick=()=>formEditar(p,true);
   if($("#b-edit"))$("#b-edit").onclick=()=>formEditar(p,false);
   if($("#b-reprog"))$("#b-reprog").onclick=()=>formReprogramar(p);
@@ -962,7 +994,16 @@ function vGuia(){
         '<td class="desc">'+c.eslabones.map(e=>esc(e[0])+" "+e[1]+" m").join(" → ")+'</td>'+
         '<td>'+c.total+' m</td></tr>').join("")+'</tbody></table></div></div>'+
 
-    '<div class="card"><b>4 · El semáforo se calcula solo</b>'+
+    '<div class="card"><b>4 · Cada eslabón tiene su fecha</b>'+
+      '<div class="aviso-dato" style="margin-top:6px">Los hitos se cuentan hacia atrás desde la fecha objetivo vigente, uno por eslabón '+
+      'de la cadena: inicio del arte, arte definido, OC emitida, clisé comprado y material recibido. '+
+      'El importado no lleva clisé, y en maquila el arte lo da el cliente, así que esos hitos no aparecen.<br><br>'+
+      '<b>El arte y la OC caen el mismo día</b> si se los deja a la cadena: la orden sale el día que el arte cierra. '+
+      'Por eso esos dos admiten una <b>fecha propia</b>, que se pone en la ficha del proyecto. La cadena dice cuándo <i>alcanza</i>; '+
+      'el tope dice cuándo <i>hace falta</i>. Adelantar el tope de la OC es lo que da margen para resolver las condiciones que la '+
+      'frenan —presupuesto sin recibir, pago del cliente, mínimo de compra— antes de que el lead time del proveedor arranque.</div></div>'+
+
+    '<div class="card"><b>5 · El semáforo se calcula solo</b>'+
       '<div class="aviso-dato" style="margin-top:6px">'+
       '<span class="sem verde"></span> <b>Verde</b>: dentro de plazo y sin hitos vencidos.<br>'+
       '<span class="sem amarillo"></span> <b>Amarillo</b>: un hito vence dentro de los próximos 30 días, hay una decisión pendiente, '+
@@ -970,7 +1011,7 @@ function vGuia(){
       '<span class="sem rojo"></span> <b>Rojo</b>: pasó una fecha tope sin cumplirse, pasó la fecha objetivo, o hay una decisión vencida que lo traba.<br>'+
       'Un proyecto en Solicitud, en pausa, en carpeta, discontinuado o ya cumplido no lleva semáforo: no está corriendo contra el reloj.</div></div>'+
 
-    '<div class="card"><b>5 · Lo que esta app no hace</b>'+
+    '<div class="card"><b>6 · Lo que esta app no hace</b>'+
       '<div class="aviso-dato" style="margin-top:6px">No manda correos todavía: el aviso a Planificación de los dos meses y el de las '+
       'decisiones vencidas se ven en pantalla, pero no salen solos. No reemplaza la reunión quincenal: los puntos de control se '+
       'revisan ahí, como ya se hacía.</div></div>';

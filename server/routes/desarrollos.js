@@ -27,7 +27,7 @@ import { relojLocal, comoDia } from '../lib/tareas.js';
 import {
     PLAZOS, DESCUENTO_MAQUILA, TIPOS, ORIGENES, ESTADOS, ESTADOS_ACTIVOS,
     CADENAS, LINEAS, LINEAS_EXIGIDAS, MESES_AVISO_LINEA, MOTIVOS_REPROGRAMACION,
-    TIPOS_DECISION, FASES, tareasDe, plazoDe, fechaObjetivoCalculada,
+    TIPOS_DECISION, FASES, TOPES_PROPIOS, tareasDe, plazoDe, fechaObjetivoCalculada,
     hitosDe, semaforoDe, avisoLinea, diasEntre, mesDe,
 } from '../lib/desarrollos-reglas.js';
 
@@ -72,6 +72,8 @@ function aPantalla(p) {
         fecha_objetivo: comoDia(p.fecha_objetivo) || null,
         fecha_objetivo_actual: comoDia(p.fecha_objetivo_actual) || null,
         fecha_lanzamiento: comoDia(p.fecha_lanzamiento) || null,
+        fecha_tope_arte: comoDia(p.fecha_tope_arte) || null,
+        fecha_tope_oc: comoDia(p.fecha_tope_oc) || null,
     };
 }
 
@@ -183,7 +185,7 @@ rutasDesarrollos.get('/sesion', leer, async (req, res, next) => {
                 tipos: TIPOS, origenes: ORIGENES, estados: ESTADOS,
                 estadosActivos: ESTADOS_ACTIVOS, fases: FASES,
                 lineas: LINEAS, lineasExigidas: LINEAS_EXIGIDAS,
-                mesesAvisoLinea: MESES_AVISO_LINEA,
+                mesesAvisoLinea: MESES_AVISO_LINEA, topesPropios: TOPES_PROPIOS,
                 motivos: MOTIVOS_REPROGRAMACION, tiposDecision: TIPOS_DECISION,
                 plazos: PLAZOS, descuentoMaquila: DESCUENTO_MAQUILA, cadenas: CADENAS,
                 roles,
@@ -427,6 +429,74 @@ rutasDesarrollos.post('/proyectos/:id/abrir', cargar, async (req, res, next) => 
             'Fecha objetivo ' + objetivo + ' (' + plazoDe(p) + ' meses) · ' +
             resultado.cuantas + ' entregables creados');
         res.json({ ok: true, proyecto: aPantalla(resultado.proyecto), tareas: resultado.cuantas });
+    } catch (err) { next(err); }
+});
+
+/**
+ * Las fechas tope propias del proyecto: definicion del arte y emision de la OC.
+ *
+ * Es el entregable "Fecha tope de definicion de arte y de emision de OC" de la
+ * Apertura, que hasta ahora no tenia donde escribirse. La cadena dice cuando
+ * ALCANZA; esto dice cuando HACE FALTA, que es otra cosa: las condiciones que
+ * frenan la OC -- presupuesto sin recibir, pago del cliente, minimo de compra --
+ * fueron la causa de atraso mas repetida de 2026, y adelantar el tope es lo
+ * que da margen para resolverlas.
+ *
+ * Vaciar el campo vuelve a la fecha calculada.
+ */
+rutasDesarrollos.post('/proyectos/:id/topes', cargar, async (req, res, next) => {
+    try {
+        const id = Number(req.params.id);
+        const { rows } = await consultar(`SELECT * FROM des_proyectos WHERE id = $1`, [id]);
+        if (!rows.length) throw fallo(404, 'No existe ese proyecto.');
+        const p = aPantalla(rows[0]);
+
+        // Se distingue "no lo mandaron" de "lo vaciaron": sin esto, guardar
+        // solo uno de los dos borraria el otro en silencio.
+        const arte = req.body?.fecha_tope_arte === undefined ? p.fecha_tope_arte : aFecha(req.body.fecha_tope_arte);
+        const oc = req.body?.fecha_tope_oc === undefined ? p.fecha_tope_oc : aFecha(req.body.fecha_tope_oc);
+
+        const objetivo = p.fecha_objetivo_actual || p.fecha_objetivo;
+        if (objetivo && oc && oc > objetivo) {
+            throw fallo(400, 'La OC no puede tener fecha tope posterior al lanzamiento: después de la orden todavía faltan 3 meses de proveedor (5 si es importado).');
+        }
+        if (objetivo && arte && arte > objetivo) {
+            throw fallo(400, 'El arte no puede tener fecha tope posterior al lanzamiento.');
+        }
+        // La OC de empaque necesita el arte cerrado: el clise se hace sobre el
+        // arte. Al reves no se puede emitir.
+        if (arte && oc && arte > oc) {
+            throw fallo(400, 'El arte tiene que estar definido antes de emitir la OC: el clisé se hace sobre el arte. Poné el tope del arte igual o anterior al de la OC.');
+        }
+
+        const { rows: r } = await consultar(
+            `UPDATE des_proyectos SET fecha_tope_arte = $2, fecha_tope_oc = $3,
+                    actualizado_en = now(), actualizado_por = $4
+              WHERE id = $1 RETURNING *`,
+            [id, arte, oc, quien(req)]
+        );
+        const dicho = [];
+        if (arte !== p.fecha_tope_arte) dicho.push('arte ' + (arte || 'vuelve a la calculada'));
+        if (oc !== p.fecha_tope_oc) dicho.push('OC ' + (oc || 'vuelve a la calculada'));
+        if (dicho.length) await anotar(req, id, 'fechas tope', dicho.join(' · '));
+
+        /* Adelantar solo la OC la deja antes de la fecha en que el arte cierra
+           segun la cadena, y la OC de empaque necesita el arte: el clise se
+           hace sobre el. No se rechaza -- la decision es de quien abre el
+           proyecto -- pero se dice, porque si no el proyecto queda con una
+           secuencia que no se puede cumplir y nadie se entera hasta que la
+           orden no sale. */
+        let avisoFecha = null;
+        if (oc && !arte && !p.maquila) {
+            const actualizado = aPantalla(r[0]);
+            const hitoArte = hitosDe(actualizado, []).find((h) => h.clave === 'arte_definido');
+            if (hitoArte && hitoArte.fecha && oc < hitoArte.fecha) {
+                avisoFecha = 'La OC queda antes de que el arte cierre según la cadena (' +
+                    hitoArte.fecha + '). El clisé se hace sobre el arte, así que si la orden ' +
+                    'tiene que salir el ' + oc + ', ponele también esa fecha tope al arte.';
+            }
+        }
+        res.json({ ok: true, proyecto: aPantalla(r[0]), aviso: avisoFecha });
     } catch (err) { next(err); }
 });
 
