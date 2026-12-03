@@ -26,9 +26,22 @@
 -- empaque del estandar a 210, esa correccion se conserva y se propaga a los
 -- temas que salen de esa fila.
 
+-- OJO con como se recorren las filas. La primera version de esta migracion
+-- renombraba la fila al primer tema y despues buscaba "las filas que se llaman
+-- asi" para colgarles los demas. Fallo con duplicate key, y la razon vale la
+-- pena anotarla: 'Material de empaque' es el primer tema de DOS compuestas
+-- distintas, y 'Solicitud de muestras' de otra, asi que al procesar la segunda
+-- el WHERE por nombre tambien agarraba las filas que la primera acababa de
+-- crear. Dos inserciones para el mismo (tipo, origen) en la misma sentencia
+-- calculaban el mismo orden y chocaban contra el UNIQUE.
+--
+-- Ahora se capturan las filas de origen POR ID antes de tocarles el nombre, y
+-- se inserta de a una: cada INSERT recalcula el orden sobre lo que ya esta.
+
 DO $$
 DECLARE
     r    RECORD;
+    src  RECORD;
     tema TEXT;
 BEGIN
     FOR r IN
@@ -48,27 +61,30 @@ BEGIN
                 ARRAY['Compra de material de empaque', 'Compra de materia prima'])
         ) AS v(compuesto, temas)
     LOOP
-        -- La fila que estaba se queda con el primer tema: conserva su id, sus
-        -- dias (editados o no) y su orden.
-        UPDATE des_plantillas SET etapa = r.temas[1] WHERE etapa = r.compuesto;
-
-        -- Los demas temas entran como filas nuevas del mismo bloque. Uno por
-        -- sentencia, asi cada (tipo, origen) recibe exactamente una fila y el
-        -- orden calculado no choca consigo mismo.
-        FOREACH tema IN ARRAY r.temas[2:array_length(r.temas, 1)]
+        -- Las filas de ESTA compuesta, tomadas por id antes de renombrarlas.
+        FOR src IN
+            SELECT id, tipo, origen, dias, bloque
+              FROM des_plantillas WHERE etapa = r.compuesto
         LOOP
-            INSERT INTO des_plantillas (tipo, origen, orden, etapa, dias, bloque,
-                                        actualizado_en, actualizado_por)
-            SELECT p.tipo, p.origen,
-                   (SELECT max(q.orden) + 1 FROM des_plantillas q
-                     WHERE q.tipo = p.tipo AND q.origen = p.origen),
-                   tema, p.dias, p.bloque, now(), 'migración 087'
-              FROM des_plantillas p
-             WHERE p.etapa = r.temas[1]
-               -- Idempotente: si la migracion ya corrio, no duplica.
-               AND NOT EXISTS (
-                   SELECT 1 FROM des_plantillas x
-                    WHERE x.tipo = p.tipo AND x.origen = p.origen AND x.etapa = tema);
+            -- La fila que estaba se queda con el primer tema: conserva su id,
+            -- sus dias (editados o no) y su orden.
+            UPDATE des_plantillas SET etapa = r.temas[1] WHERE id = src.id;
+
+            -- Los demas temas entran como filas nuevas del mismo bloque, de a
+            -- una, para que cada INSERT calcule el orden sobre lo ya insertado.
+            FOREACH tema IN ARRAY r.temas[2:array_length(r.temas, 1)]
+            LOOP
+                INSERT INTO des_plantillas (tipo, origen, orden, etapa, dias, bloque,
+                                            actualizado_en, actualizado_por)
+                SELECT src.tipo, src.origen,
+                       (SELECT max(q.orden) + 1 FROM des_plantillas q
+                         WHERE q.tipo = src.tipo AND q.origen = src.origen),
+                       tema, src.dias, src.bloque, now(), 'migración 087'
+                 -- Idempotente: si la migracion ya corrio, no duplica.
+                 WHERE NOT EXISTS (
+                     SELECT 1 FROM des_plantillas x
+                      WHERE x.tipo = src.tipo AND x.origen = src.origen AND x.etapa = tema);
+            END LOOP;
         END LOOP;
     END LOOP;
 END $$;
