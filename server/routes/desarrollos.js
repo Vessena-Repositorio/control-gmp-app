@@ -294,6 +294,16 @@ rutasDesarrollos.post('/simular', leer, async (req, res, next) => {
         };
         const plan = await porPlantilla(p);
         const panel = plazoDe(p);
+
+        /* Las fechas de la vista previa salen de etapasConFecha, la MISMA
+           funcion que escribe las etapas del proyecto cuando se abre. Antes
+           esta ruta las recalculaba por su cuenta -- `desde + dias` -- y se
+           comia el desfase: todo el tramo arrancaba el dia que se acepta la
+           solicitud, asi que la cadena no se veia. El formulario mostraba una
+           cosa y el proyecto quedaba con otra. Una sola fuente. */
+        const conFecha = p.fecha_ingreso ? etapasConFecha(p.fecha_ingreso, plan.etapas) : [];
+        const fechasPorOrden = new Map(conFecha.map((e) => [e.orden, e]));
+
         res.json({
             ok: true,
             dias: plan.dias,
@@ -304,10 +314,18 @@ rutasDesarrollos.post('/simular', leer, async (req, res, next) => {
                 bloque: b.bloque, dias: b.dias,
                 desde: p.fecha_ingreso ? sumarDias(p.fecha_ingreso, b.desde) : null,
                 hasta: p.fecha_ingreso ? sumarDias(p.fecha_ingreso, b.hasta) : null,
-                etapas: b.etapas.map((e) => ({
-                    etapa: e.etapa, dias: e.dias,
-                    fecha: p.fecha_ingreso ? sumarDias(p.fecha_ingreso, b.desde + (Number(e.dias) || 0)) : null,
-                })),
+                etapas: b.etapas.map((e) => {
+                    const f = fechasPorOrden.get(e.orden) || {};
+                    return {
+                        etapa: e.etapa, dias: e.dias,
+                        depende_de: e.depende_de || [],
+                        desfase: Number(e.offset_dias) || 0,
+                        fecha_inicio: f.fecha_inicio || null,
+                        // `fecha` es el fin del tema: lo que se muestra como su
+                        // fecha tope.
+                        fecha: f.fecha_fin || null,
+                    };
+                }),
             })),
             // El plazo del Comite, al lado, para que la diferencia se vea al
             // momento de abrir y no tres meses despues.

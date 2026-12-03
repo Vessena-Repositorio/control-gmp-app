@@ -417,9 +417,17 @@ function formAlta(){
         '<div class="aviso-dato" style="color:inherit;margin-top:6px">'+
         /* Un renglón por tema, con su fecha. Comparten el arranque del tramo,
            no el final: cada uno dura lo suyo. */
+        /* La fecha de cada tema es su FIN. Los que esperan a otro no arrancan
+           con el tramo, así que se dice cuándo arrancan y a quién esperan:
+           sin eso la cadena no se ve y parece que todo se cuenta desde que se
+           acepta la solicitud. */
         r.bloques.map(b=>
-          (b.etapas.length>1?'<div style="margin-top:4px"><i>Desde el '+fd(b.desde)+', en paralelo:</i></div>':'')+
-          b.etapas.map(e=>'<b>'+fd(e.fecha)+'</b> — '+esc(e.etapa)+' <i>('+e.dias+' d)</i>').join("<br>")
+          (b.etapas.length>1?'<div style="margin-top:4px"><i>Tramo '+b.bloque+', desde el '+fd(b.desde)+':</i></div>':'')+
+          b.etapas.map(e=>'<b>'+fd(e.fecha)+'</b> — '+esc(e.etapa)+' <i>('+e.dias+' d'+
+            (e.desfase?', arranca el '+fd(e.fecha_inicio):"")+')</i>'+
+            ((e.depende_de&&e.depende_de.length)
+              ? ' <span class="nota">después de: '+e.depende_de.map(esc).join(" · ")+'</span>':"")
+          ).join("<br>")
         ).join("<br>")+'</div>';
       if(!$("#f-fped").value)$("#f-fped").value=r.fecha_objetivo;
     }catch(e){$("#calc").className="ctx-help bad";$("#calc").textContent=e.message;}
@@ -1065,7 +1073,8 @@ async function vPlant(){
        tarda este producto sino cuánto tarda esta etiqueta. Por eso son 6 + 4
        conjuntos de tiempos y no 24 plantillas. */
     '<h1 class="pag" style="margin-top:22px">Material de empaque</h1>'+
-    '<p class="pag-sub">Estas cuatro cadenas son <b>secuenciales</b>: el clisé se hace sobre el arte. La que elige el proyecto '+
+    '<p class="pag-sub">Cada tema de estas cuatro cadenas arranca cuando terminan los que dice <b>«después de»</b>: el clisé se hace '+
+      'sobre el arte, pero el arte y el tipo de material arrancan juntos. La que elige el proyecto '+
       'reemplaza a su tema "Material de empaque" y sigue corriendo en paralelo con la fórmula, el MSP y las muestras.<br>'+
       'El producto terminado <b>importado no elige</b>: el manufacturador se encarga del empaque y de línea en general, '+
       'y de acá solo sale el diseño del arte.</p>'+
