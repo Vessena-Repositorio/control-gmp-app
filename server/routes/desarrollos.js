@@ -836,16 +836,18 @@ rutasDesarrollos.put('/plantillas/:id', administrar, async (req, res, next) => {
         const b = req.body || {};
         const dias = b.dias === undefined ? null : Math.max(0, Math.round(Number(b.dias) || 0));
         const bloque = b.bloque === undefined ? null : Math.max(0, Math.round(Number(b.bloque) || 0));
+        const off = b.offset_dias === undefined ? null : Math.max(0, Math.round(Number(b.offset_dias) || 0));
         const { rows } = await consultar(
             `UPDATE des_plantillas SET
                 etapa = COALESCE($2, etapa),
                 dias = COALESCE($3, dias),
                 bloque = COALESCE($4, bloque),
                 aplica = COALESCE($5, aplica),
+                offset_dias = COALESCE($7, offset_dias),
                 actualizado_en = now(), actualizado_por = $6
               WHERE id = $1 RETURNING *`,
             [id, texto(b.etapa, 200), dias, bloque,
-             b.aplica === undefined ? null : !!b.aplica, quien(req)]
+             b.aplica === undefined ? null : !!b.aplica, quien(req), off]
         );
         if (!rows.length) throw fallo(404, 'No existe esa etapa de plantilla.');
         await anotar(req, null, 'plantilla',

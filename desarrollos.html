@@ -1041,11 +1041,16 @@ async function vPlant(){
                  que alguien corrija un número que no se va a usar. */
               (e.es_empaque?' <span class="bg" style="background:var(--vioL);color:var(--vio)" '+
                 'title="Si el proyecto elige variante de empaque, esta etapa la reemplaza la cadena de abajo y estos días no se usan">la manda el empaque</span>':"")+
+              /* El desfase es lo que encadena etapas adentro de un mismo
+                 tramo: la estabilidad no arranca con el bloque sino cuando
+                 terminó la fórmula. */
+              (e.offset_dias?'<div class="rol">arranca a los '+e.offset_dias+' días del tramo</div>':"")+
             '</div>'+
             (esAdmin()
-              ? '<input class="in" type="number" min="0" style="width:80px" value="'+e.dias+'" data-dias="'+e.id+'">'+
-                '<input class="in" type="number" min="0" style="width:60px" value="'+e.bloque+'" data-bloq="'+e.id+'" title="Bloque">'
-              : '<span class="nota">'+e.dias+' d · bloque '+e.bloque+'</span>')+
+              ? '<input class="in" type="number" min="0" style="width:72px" value="'+e.dias+'" data-dias="'+e.id+'" title="Días que dura">'+
+                '<input class="in" type="number" min="0" style="width:60px" value="'+e.bloque+'" data-bloq="'+e.id+'" title="Tramo (las del mismo tramo corren en paralelo)">'+
+                '<input class="in" type="number" min="0" style="width:72px" value="'+(e.offset_dias||0)+'" data-off="'+e.id+'" title="Arranca a los N días del tramo. 0 = con el tramo. Es lo que encadena una etapa detrás de otra.">'
+              : '<span class="nota">'+e.dias+' d · tramo '+e.bloque+'</span>')+
             '</div>').join("")+
           '</div>').join("")+
       '</div>').join("")+
@@ -1076,6 +1081,7 @@ async function vPlant(){
   };
   document.querySelectorAll("[data-dias]").forEach(i=>i.onchange=()=>guardar("/plantillas/",i.dataset.dias,"dias",i.value));
   document.querySelectorAll("[data-bloq]").forEach(i=>i.onchange=()=>guardar("/plantillas/",i.dataset.bloq,"bloque",i.value));
+  document.querySelectorAll("[data-off]").forEach(i=>i.onchange=()=>guardar("/plantillas/",i.dataset.off,"offset_dias",i.value));
   document.querySelectorAll("[data-edias]").forEach(i=>i.onchange=()=>guardar("/plantillas-empaque/",i.dataset.edias,"dias",i.value));
 }
 
