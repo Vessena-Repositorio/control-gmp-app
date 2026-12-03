@@ -45,13 +45,73 @@ export function bloquesDe(etapas) {
     let acumulado = 0;
     return [...porBloque.keys()].sort((a, b) => a - b).map((bloque) => {
         const lista = porBloque.get(bloque).sort((a, b) => a.orden - b.orden);
-        // El bloque dura lo que dura su etapa mas larga, no la suma: corren en
-        // paralelo. Es toda la diferencia entre este modelo y el anterior.
-        const dias = Math.max(...lista.map((e) => Number(e.dias) || 0));
+        /* El bloque dura hasta que termina la ultima de sus etapas, no la suma
+           de todas: corren en paralelo. Es toda la diferencia entre este
+           modelo y el anterior.
+
+           `offset_dias` deja meter una subcadena SECUENCIAL adentro de un
+           bloque paralelo: la del material de empaque, donde el clise se hace
+           sobre el arte, pero toda la cadena corre junto a la formula y el
+           MSP. Una etapa con offset no arranca con el bloque sino tantos dias
+           despues. */
+        const dias = Math.max(...lista.map((e) => (Number(e.offset_dias) || 0) + (Number(e.dias) || 0)));
         const desde = acumulado;
         acumulado += dias;
         return { bloque, dias, desde, hasta: acumulado, etapas: lista };
     });
+}
+
+/**
+ * El tema de la plantilla que representa al material de empaque. Es el que se
+ * cambia por la cadena del empaque cuando el proyecto elige una variante.
+ */
+export const TEMA_EMPAQUE = 'Material de empaque';
+
+/**
+ * Mete la cadena del empaque adentro del camino del producto.
+ *
+ * El tema "Material de empaque" -- una sola fila con un plazo -- se cambia por
+ * las etapas de la variante elegida, todas en el MISMO bloque (siguen
+ * corriendo en paralelo con la formula, el MSP y las muestras) pero con
+ * `offset_dias` acumulado, que es lo que las pone una detras de otra: el
+ * clise se hace sobre el arte.
+ *
+ * Si el proyecto no eligio variante -- el producto terminado importado no la
+ * lleva, porque el manufacturador se encarga del empaque -- el tema queda como
+ * estaba.
+ */
+export function conCadenaDeEmpaque(etapasProducto, cadenaEmpaque) {
+    const cadena = (cadenaEmpaque || []).filter((e) => e.aplica !== false)
+        .slice().sort((a, b) => a.orden - b.orden);
+    if (!cadena.length) return etapasProducto;
+
+    const tema = etapasProducto.find((e) => e.etapa === TEMA_EMPAQUE);
+    if (!tema) return etapasProducto;
+
+    let acumulado = 0;
+    // Se numeran con decimales sobre el orden del tema que reemplazan, para
+    // que queden en su lugar dentro del camino sin renumerar lo demas.
+    const expandida = cadena.map((e, i) => {
+        const dias = Number(e.dias) || 0;
+        const fila = {
+            orden: tema.orden + i / 100,
+            bloque: tema.bloque,
+            etapa: e.etapa,
+            dias,
+            offset_dias: acumulado,
+            aplica: true,
+            deEmpaque: true,
+        };
+        acumulado += dias;
+        return fila;
+    });
+
+    /* Se renumera al final: `orden` es entero en la base y los decimales
+       servian solo para dejar la cadena en su lugar dentro del camino. */
+    return etapasProducto
+        .flatMap((e) => (e === tema ? expandida : [e]))
+        .sort((a, b) => a.bloque - b.bloque || a.orden - b.orden)
+        .map((e, i) => ({ ...e, orden: i + 1 }));
 }
 
 /** Dias que tarda el proyecto completo segun su plantilla. */
@@ -84,10 +144,12 @@ export function etapasConFecha(ingreso, etapas) {
     return bloquesDe(etapas).flatMap((b) =>
         b.etapas.map((e) => {
             const dias = Number(e.dias) || 0;
+            const offset = Number(e.offset_dias) || 0;
             return {
                 orden: e.orden, bloque: e.bloque, etapa: e.etapa, dias,
-                fecha_inicio: sumarDias(ingreso, b.desde),
-                fecha_fin: sumarDias(ingreso, b.desde + dias),
+                offset_dias: offset,
+                fecha_inicio: sumarDias(ingreso, b.desde + offset),
+                fecha_fin: sumarDias(ingreso, b.desde + offset + dias),
             };
         })
     );

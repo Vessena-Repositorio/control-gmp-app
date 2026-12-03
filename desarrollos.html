@@ -357,6 +357,23 @@ function formAlta(){
     '</div>'+
     '<label class="chk" style="margin-bottom:12px"><input type="checkbox" id="f-maq"> '+
       'El arte lo proporciona el cliente (maquila) <span class="nota">— se descuentan 2 meses y el hito de arte no aplica</span></label>'+
+    /* El empaque es otra pregunta que el plazo del producto: un Simple local
+       con etiqueta importada compleja puede tardar más que un Estándar local
+       con etiqueta simple. Solo aplica al producto terminado local: si el
+       producto viene de afuera, el manufacturador se encarga del empaque y
+       nosotros hacemos nada más que el arte. */
+    '<div id="emp-bloque" hidden><h3>Material de empaque</h3>'+
+      '<div class="ctx-help">De acá sale la cadena más larga del proyecto, y no depende del producto sino de la etiqueta. '+
+        'El <b>complejo</b> lleva diseño, tipo de material, dimensional, solicitud de muestras y pruebas en máquina; '+
+        'el <b>simple</b> es solo arte, porque el dimensional ya está: es otra etiqueta más de las que ya tenemos.</div>'+
+      '<div class="dos">'+
+        '<label class="fd"><span>Tipo de empaque</span><select class="in" id="f-etipo">'+
+          '<option value="">—</option><option value="simple">Simple (solo arte)</option>'+
+          '<option value="complejo">Complejo (desde cero, con pruebas)</option></select></label>'+
+        '<label class="fd"><span>Origen del empaque</span><select class="in" id="f-eori">'+
+          '<option value="">—</option><option value="local">Local</option>'+
+          '<option value="importado">Importado</option></select></label>'+
+      '</div></div>'+
     '<h3>3 · Lo que define Comercial</h3>'+
     '<div class="ctx-help" style="margin-bottom:10px">Sin esto el proyecto no recibe fecha y queda en Solicitud. '+
       'En 2026 cuatro proyectos avanzaron hasta sensoriales sin precio definido, porque Calidad no sabía contra qué costo trabajaba.</div>'+
@@ -379,10 +396,13 @@ function formAlta(){
   let tipo="";
   const recalc=async()=>{
     const ori=$("#f-ori").value,ing=$("#f-ing").value,maq=$("#f-maq").checked;
+    // La variante de empaque solo se pregunta si el producto es local.
+    $("#emp-bloque").hidden=(ori!=="local");
     if(!tipo||!ori||!ing){$("#calc").className="ctx-help";
       $("#calc").textContent="Elegí tipo, origen y fecha de ingreso y te muestro la fecha que sale del cálculo.";return;}
     try{
-      const r=await api("/simular",{method:"POST",body:JSON.stringify({tipo,origen:ori,maquila:maq,fecha_ingreso:ing})});
+      const r=await api("/simular",{method:"POST",body:JSON.stringify({tipo,origen:ori,maquila:maq,fecha_ingreso:ing,
+        empaque_tipo:$("#f-etipo").value||null,empaque_origen:$("#f-eori").value||null})});
       if(!r.fecha_objetivo){$("#calc").className="ctx-help warn";
         $("#calc").textContent="No hay plantilla cargada para "+tipo+" "+ori+". Cargala en la pantalla Plantillas.";return;}
       $("#calc").className="ctx-help ok";
@@ -410,7 +430,7 @@ function formAlta(){
     $("#sub-activo").hidden=tipo!=="Estandar";
     recalc();
   });
-  ["f-ori","f-ing"].forEach(id=>$("#"+id).onchange=recalc);
+  ["f-ori","f-ing","f-etipo","f-eori"].forEach(id=>$("#"+id).onchange=recalc);
   $("#f-maq").onchange=recalc;
   $("#f-exc").onchange=e=>{$("#exc-campos").hidden=!e.target.checked;};
 
@@ -419,6 +439,7 @@ function formAlta(){
       nombre:$("#f-nom").value,marca:$("#f-mar").value,tipo:tipo||null,
       origen:$("#f-ori").value||null,maquila:$("#f-maq").checked,
       varia_activo:$("#f-activo")?$("#f-activo").checked:false,
+      empaque_tipo:$("#f-etipo").value||null,empaque_origen:$("#f-eori").value||null,
       fecha_ingreso:$("#f-ing").value||null,linea:$("#f-lin2").value||null,
       precio_posicion:$("#f-pre").value,costo_objetivo:$("#f-cos").value,
       forecast:$("#f-for").value,notas:$("#f-not").value,
@@ -1022,14 +1043,34 @@ async function vPlant(){
             '</div>').join("")+
           '</div>').join("")+
       '</div>').join("")+
+
+    /* Las cuatro cadenas del empaque, aparte. Son otra pregunta: no cuánto
+       tarda este producto sino cuánto tarda esta etiqueta. Por eso son 6 + 4
+       conjuntos de tiempos y no 24 plantillas. */
+    '<h1 class="pag" style="margin-top:22px">Material de empaque</h1>'+
+    '<p class="pag-sub">Estas cuatro cadenas son <b>secuenciales</b>: el clisé se hace sobre el arte. La que elige el proyecto '+
+      'reemplaza a su tema "Material de empaque" y sigue corriendo en paralelo con la fórmula, el MSP y las muestras.<br>'+
+      'El producto terminado <b>importado no elige</b>: el manufacturador se encarga del empaque y de línea en general, '+
+      'y de acá solo sale el diseño del arte.</p>'+
+    (d.empaques||[]).map(c=>
+      '<div class="card"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:baseline">'+
+        '<b style="font-size:15px">Empaque '+esc(c.tipo)+' · '+esc(c.origen)+'</b>'+
+        '<span class="nota"><b>'+c.dias+' días</b> ('+String(c.meses).replace(".",",")+' meses)</span></div>'+
+        c.etapas.map((e,i)=>'<div class="tar">'+
+          '<div style="flex:1">'+(i+1)+'. '+esc(e.etapa)+'</div>'+
+          (esAdmin()?'<input class="in" type="number" min="0" style="width:80px" value="'+e.dias+'" data-edias="'+e.id+'">'
+                    :'<span class="nota">'+e.dias+' d</span>')+
+          '</div>').join("")+
+      '</div>').join("")+
     (esAdmin()?'<div class="nota">Los cambios se guardan al salir del campo.</div>':"");
 
-  const guardar=async(id,campo,valor)=>{
-    try{await api("/plantillas/"+id,{method:"PUT",body:JSON.stringify({[campo]:Number(valor)})});vPlant();}
+  const guardar=async(ruta,id,campo,valor)=>{
+    try{await api(ruta+id,{method:"PUT",body:JSON.stringify({[campo]:Number(valor)})});vPlant();}
     catch(e){aviso(e.message,"bad");}
   };
-  document.querySelectorAll("[data-dias]").forEach(i=>i.onchange=()=>guardar(i.dataset.dias,"dias",i.value));
-  document.querySelectorAll("[data-bloq]").forEach(i=>i.onchange=()=>guardar(i.dataset.bloq,"bloque",i.value));
+  document.querySelectorAll("[data-dias]").forEach(i=>i.onchange=()=>guardar("/plantillas/",i.dataset.dias,"dias",i.value));
+  document.querySelectorAll("[data-bloq]").forEach(i=>i.onchange=()=>guardar("/plantillas/",i.dataset.bloq,"bloque",i.value));
+  document.querySelectorAll("[data-edias]").forEach(i=>i.onchange=()=>guardar("/plantillas-empaque/",i.dataset.edias,"dias",i.value));
 }
 
 /* ───────── Roles ───────── */

@@ -29,7 +29,7 @@ import {
     CADENAS, LINEAS, LINEAS_EXIGIDAS, MESES_AVISO_LINEA, MOTIVOS_REPROGRAMACION,
     TIPOS_DECISION, FASES, TOPES_PROPIOS, ARTE_MESES, tareasDe, plazoDe, fechaObjetivoCalculada,
     hitosDe, hitosDeEtapas, semaforoDe, avisoLinea, diasEntre, mesDe,
-    bloquesDe, duracionDe, etapasConFecha, sumarDias,
+    bloquesDe, duracionDe, etapasConFecha, sumarDias, conCadenaDeEmpaque,
 } from '../lib/desarrollos-reglas.js';
 
 export const rutasDesarrollos = Router();
@@ -100,8 +100,20 @@ function loQueFaltaParaAbrir(p) {
 async function plantillaDe(tipo, origen, cliente) {
     const q = cliente ? cliente.query.bind(cliente) : consultar;
     const { rows } = await q(
-        `SELECT orden, bloque, etapa, dias, aplica, rol FROM des_plantillas
+        `SELECT orden, bloque, etapa, dias, aplica, rol, offset_dias FROM des_plantillas
           WHERE tipo = $1 AND origen = $2 AND aplica ORDER BY bloque, orden`,
+        [tipo, origen]
+    );
+    return rows;
+}
+
+/** La cadena del material de empaque de una variante. */
+async function cadenaEmpaqueDe(tipo, origen, cliente) {
+    if (!tipo || !origen) return [];
+    const q = cliente ? cliente.query.bind(cliente) : consultar;
+    const { rows } = await q(
+        `SELECT orden, etapa, dias, aplica FROM des_plantillas_empaque
+          WHERE tipo = $1 AND origen = $2 AND aplica ORDER BY orden`,
         [tipo, origen]
     );
     return rows;
@@ -110,10 +122,17 @@ async function plantillaDe(tipo, origen, cliente) {
 /**
  * Cuanto dura el proyecto segun su plantilla, en dias, y la fecha objetivo que
  * sale de eso. Null si todavia no esta clasificado o no hay plantilla.
+ *
+ * Si el proyecto eligio variante de empaque, el tema "Material de empaque" se
+ * cambia por la cadena de esa variante. El producto terminado importado no
+ * elige: el manufacturador se encarga del empaque.
  */
 async function porPlantilla(p, cliente) {
     if (!p.tipo || !p.origen) return { dias: null, fecha: null, etapas: [] };
-    const etapas = await plantillaDe(p.tipo, p.origen, cliente);
+    const base = await plantillaDe(p.tipo, p.origen, cliente);
+    const cadena = (p.origen === 'local')
+        ? await cadenaEmpaqueDe(p.empaque_tipo, p.empaque_origen, cliente) : [];
+    const etapas = conCadenaDeEmpaque(base, cadena);
     const dias = duracionDe(etapas);
     return {
         dias,
@@ -127,10 +146,11 @@ async function crearEtapas(cliente, proyecto, etapasPlantilla) {
     const conFecha = etapasConFecha(proyecto.fecha_ingreso, etapasPlantilla);
     for (const e of conFecha) {
         await cliente.query(
-            `INSERT INTO des_proyecto_etapas (proyecto_id, orden, bloque, etapa, dias, fecha_inicio, fecha_fin)
-             VALUES ($1,$2,$3,$4,$5,$6,$7)
+            `INSERT INTO des_proyecto_etapas (proyecto_id, orden, bloque, etapa, dias, fecha_inicio, fecha_fin, offset_dias)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
              ON CONFLICT (proyecto_id, orden) DO NOTHING`,
-            [proyecto.id, e.orden, e.bloque, e.etapa, e.dias, e.fecha_inicio, e.fecha_fin]
+            [proyecto.id, e.orden, e.bloque, e.etapa, e.dias, e.fecha_inicio, e.fecha_fin,
+             e.offset_dias || 0]
         );
     }
     return conFecha.length;
@@ -269,6 +289,8 @@ rutasDesarrollos.post('/simular', leer, async (req, res, next) => {
             origen: texto(req.body?.origen, 20),
             maquila: booleano(req.body?.maquila),
             fecha_ingreso: aFecha(req.body?.fecha_ingreso),
+            empaque_tipo: ['simple', 'complejo'].includes(req.body?.empaque_tipo) ? req.body.empaque_tipo : null,
+            empaque_origen: ORIGENES.includes(req.body?.empaque_origen) ? req.body.empaque_origen : null,
         };
         const plan = await porPlantilla(p);
         const panel = plazoDe(p);
@@ -364,6 +386,10 @@ rutasDesarrollos.post('/proyectos', cargar, async (req, res, next) => {
             origen: ORIGENES.includes(b.origen) ? b.origen : null,
             maquila: booleano(b.maquila),
             varia_activo: booleano(b.varia_activo),
+            // La variante de empaque solo aplica al producto terminado local:
+            // si el producto viene de afuera, el manufacturador se encarga.
+            empaque_tipo: ['simple', 'complejo'].includes(b.empaque_tipo) ? b.empaque_tipo : null,
+            empaque_origen: ORIGENES.includes(b.empaque_origen) ? b.empaque_origen : null,
             fecha_ingreso: aFecha(b.fecha_ingreso),
             linea: texto(b.linea, 60),
             precio_posicion: texto(b.precio_posicion, 500),
@@ -394,15 +420,17 @@ rutasDesarrollos.post('/proyectos', cargar, async (req, res, next) => {
                 `INSERT INTO des_proyectos
                    (nombre, marca, tipo, origen, maquila, varia_activo, fecha_ingreso,
                     fecha_objetivo, fecha_objetivo_actual, excepcion_motivo, linea, estado,
-                    precio_posicion, costo_objetivo, forecast, notas, creado_por, creado_por_id)
-                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+                    precio_posicion, costo_objetivo, forecast, notas, creado_por, creado_por_id,
+                    empaque_tipo, empaque_origen)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
                  RETURNING *`,
                 [datos.nombre, datos.marca, datos.tipo, datos.origen, datos.maquila,
                  datos.varia_activo, datos.fecha_ingreso, objetivo,
                  pedida && pedida !== calculada ? motivoExcepcion : null,
                  datos.linea, falta.length ? 'Solicitud' : 'Desarrollo',
                  datos.precio_posicion, datos.costo_objetivo, datos.forecast, datos.notas,
-                 quien(req), req.usuario?.id || null]
+                 quien(req), req.usuario?.id || null,
+                 datos.empaque_tipo, datos.empaque_origen]
             );
             const p = rows[0];
             if (!falta.length) {
@@ -441,6 +469,10 @@ rutasDesarrollos.put('/proyectos/:id', cargar, async (req, res, next) => {
             origen: ORIGENES.includes(b.origen) ? b.origen : antes.origen,
             maquila: b.maquila === undefined ? antes.maquila : booleano(b.maquila),
             varia_activo: b.varia_activo === undefined ? antes.varia_activo : booleano(b.varia_activo),
+            empaque_tipo: b.empaque_tipo === undefined ? antes.empaque_tipo
+                : (['simple', 'complejo'].includes(b.empaque_tipo) ? b.empaque_tipo : null),
+            empaque_origen: b.empaque_origen === undefined ? antes.empaque_origen
+                : (ORIGENES.includes(b.empaque_origen) ? b.empaque_origen : null),
             fecha_ingreso: b.fecha_ingreso === undefined ? antes.fecha_ingreso : aFecha(b.fecha_ingreso),
             linea: b.linea === undefined ? antes.linea : texto(b.linea, 60),
             precio_posicion: b.precio_posicion === undefined ? antes.precio_posicion : texto(b.precio_posicion, 500),
@@ -454,7 +486,10 @@ rutasDesarrollos.put('/proyectos/:id', cargar, async (req, res, next) => {
         // deja de ser la que corresponde. Se recalcula solo cuando el proyecto
         // nunca fue reprogramado; si ya se movio a mano, se avisa y no se pisa.
         const clasificacionCambio = datos.tipo !== antes.tipo || datos.origen !== antes.origen ||
-            datos.maquila !== antes.maquila || datos.fecha_ingreso !== antes.fecha_ingreso;
+            datos.maquila !== antes.maquila || datos.fecha_ingreso !== antes.fecha_ingreso ||
+            // La variante de empaque es parte de la clasificacion: cambia la
+            // cadena mas larga del proyecto y con ella la fecha.
+            datos.empaque_tipo !== antes.empaque_tipo || datos.empaque_origen !== antes.empaque_origen;
         const { rows: cuantasReprog } = await consultar(
             `SELECT count(*)::int AS n FROM des_reprogramaciones WHERE proyecto_id = $1`, [id]);
         const recalcular = clasificacionCambio && cuantasReprog[0].n === 0 && !antes.excepcion_motivo;
@@ -470,12 +505,14 @@ rutasDesarrollos.put('/proyectos/:id', cargar, async (req, res, next) => {
                     varia_activo = $7, fecha_ingreso = $8, linea = $9,
                     precio_posicion = $10, costo_objetivo = $11, forecast = $12, notas = $13,
                     fecha_objetivo = $14, fecha_objetivo_actual = $15, migracion = $17,
+                    empaque_tipo = $18, empaque_origen = $19,
                     actualizado_en = now(), actualizado_por = $16
                   WHERE id = $1 RETURNING *`,
                 [id, datos.nombre, datos.marca, datos.tipo, datos.origen, datos.maquila,
                  datos.varia_activo, datos.fecha_ingreso, datos.linea, datos.precio_posicion,
                  datos.costo_objetivo, datos.forecast, datos.notas,
-                 nuevaObjetivo, nuevaActual, quien(req), datos.migracion]
+                 nuevaObjetivo, nuevaActual, quien(req), datos.migracion,
+                 datos.empaque_tipo, datos.empaque_origen]
             );
             const p = r[0];
             // Si la clasificacion ahora exige entregables que antes no -- un
@@ -755,7 +792,41 @@ rutasDesarrollos.get('/plantillas', leer, async (_req, res, next) => {
                 });
             }
         }
-        res.json({ ok: true, caminos });
+        // Las cuatro cadenas del empaque, aparte: son otra pregunta -- cuanto
+        // tarda esta etiqueta -- y por eso no son 24 plantillas sino 6 + 4.
+        const { rows: emp } = await consultar(
+            `SELECT * FROM des_plantillas_empaque ORDER BY tipo, origen, orden`);
+        const empaques = [];
+        for (const tipo of ['complejo', 'simple']) {
+            for (const origen of ORIGENES) {
+                const etapas = emp.filter((r) => r.tipo === tipo && r.origen === origen);
+                if (!etapas.length) continue;
+                const dias = etapas.filter((e) => e.aplica).reduce((s, e) => s + e.dias, 0);
+                empaques.push({ tipo, origen, etapas, dias,
+                                meses: Math.round(dias / 30.44 * 10) / 10 });
+            }
+        }
+        res.json({ ok: true, caminos, empaques });
+    } catch (err) { next(err); }
+});
+
+rutasDesarrollos.put('/plantillas-empaque/:id', administrar, async (req, res, next) => {
+    try {
+        const id = Number(req.params.id);
+        const b = req.body || {};
+        const dias = b.dias === undefined ? null : Math.max(0, Math.round(Number(b.dias) || 0));
+        const { rows } = await consultar(
+            `UPDATE des_plantillas_empaque SET
+                etapa = COALESCE($2, etapa), dias = COALESCE($3, dias),
+                aplica = COALESCE($4, aplica),
+                actualizado_en = now(), actualizado_por = $5
+              WHERE id = $1 RETURNING *`,
+            [id, texto(b.etapa, 200), dias, b.aplica === undefined ? null : !!b.aplica, quien(req)]
+        );
+        if (!rows.length) throw fallo(404, 'No existe esa etapa de empaque.');
+        await anotar(req, null, 'plantilla de empaque',
+            rows[0].tipo + ' ' + rows[0].origen + ' · ' + rows[0].etapa + ': ' + rows[0].dias + ' días');
+        res.json({ ok: true, etapa: rows[0] });
     } catch (err) { next(err); }
 });
 
