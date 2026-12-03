@@ -35,6 +35,49 @@
  *
  * Devuelve [{ bloque, dias, hasta, etapas: [...] }], en orden.
  */
+/**
+ * Resuelve el desfase de cada etapa a partir de sus DEPENDENCIAS.
+ *
+ * Una etapa que depende de otras arranca cuando termina la ultima de ellas --
+ * "lo que ocurra posterior", como lo dijo Claudia para el clise, que espera al
+ * arte y al dimensional. Eso no se puede escribir como un numero fijo: si
+ * manana el arte dura mas, el clise tiene que correrse solo. Por eso el dato
+ * es la dependencia y el desfase se calcula.
+ *
+ * Las dependencias valen DENTRO del bloque: entre bloques ya hay un orden. Una
+ * que apunte a algo de otro bloque se ignora, no se inventa.
+ *
+ * Si una etapa no depende de nada, vale su `offset_dias` cargado a mano, que
+ * sigue sirviendo para los casos sueltos.
+ */
+export function conDesfaseResuelto(lista) {
+    const porNombre = new Map(lista.map((e) => [e.etapa, e]));
+    const cache = new Map();
+
+    const finDe = (e, enCurso) => {
+        if (cache.has(e.etapa)) return cache.get(e.etapa);
+        // Un ciclo -- A espera a B y B espera a A -- no puede colgar el
+        // calculo ni inventar una fecha: se corta tratando a la etapa como si
+        // arrancara con el bloque.
+        if (enCurso.has(e.etapa)) return 0;
+        enCurso.add(e.etapa);
+        const fin = inicioDe(e, enCurso) + (Number(e.dias) || 0);
+        enCurso.delete(e.etapa);
+        cache.set(e.etapa, fin);
+        return fin;
+    };
+
+    const inicioDe = (e, enCurso) => {
+        const previas = (e.depende_de || [])
+            .map((n) => porNombre.get(n))
+            .filter((d) => d && d !== e);
+        if (!previas.length) return Number(e.offset_dias) || 0;
+        return Math.max(...previas.map((d) => finDe(d, enCurso)));
+    };
+
+    return lista.map((e) => ({ ...e, offset_dias: inicioDe(e, new Set()) }));
+}
+
 export function bloquesDe(etapas) {
     const porBloque = new Map();
     for (const e of (etapas || [])) {
@@ -44,7 +87,7 @@ export function bloquesDe(etapas) {
     }
     let acumulado = 0;
     return [...porBloque.keys()].sort((a, b) => a - b).map((bloque) => {
-        const lista = porBloque.get(bloque).sort((a, b) => a.orden - b.orden);
+        const lista = conDesfaseResuelto(porBloque.get(bloque).sort((a, b) => a.orden - b.orden));
         /* El bloque dura hasta que termina la ultima de sus etapas, no la suma
            de todas: corren en paralelo. Es toda la diferencia entre este
            modelo y el anterior.
@@ -100,23 +143,23 @@ export function conCadenaDeEmpaque(etapasProducto, cadenaEmpaque) {
     if (!tema) return etapasProducto;
     const sobran = new Set(delEmpaque.slice(1));
 
-    let acumulado = 0;
-    // Se numeran con decimales sobre el orden del tema que reemplazan, para
-    // que queden en su lugar dentro del camino sin renumerar lo demas.
-    const expandida = cadena.map((e, i) => {
-        const dias = Number(e.dias) || 0;
-        const fila = {
-            orden: tema.orden + i / 100,
-            bloque: tema.bloque,
-            etapa: e.etapa,
-            dias,
-            offset_dias: acumulado,
-            aplica: true,
-            deEmpaque: true,
-        };
-        acumulado += dias;
-        return fila;
-    });
+    /* Las etapas de la cadena entran con sus dependencias y sin desfase: lo
+       calcula bloquesDe(), igual que para las del camino. Antes se les ponia
+       un desfase acumulado, que las dejaba en fila india aunque varias puedan
+       correr juntas -- el arte con el tipo de material, el clise sin esperar
+       las muestras. */
+    const expandida = cadena.map((e, i) => ({
+        // Decimales sobre el orden del tema que reemplazan, para que queden en
+        // su lugar dentro del camino sin renumerar lo demas.
+        orden: tema.orden + i / 100,
+        bloque: tema.bloque,
+        etapa: e.etapa,
+        dias: Number(e.dias) || 0,
+        offset_dias: 0,
+        depende_de: e.depende_de || [],
+        aplica: true,
+        deEmpaque: true,
+    }));
 
     /* Se renumera al final: `orden` es entero en la base y los decimales
        servian solo para dejar la cadena en su lugar dentro del camino. */

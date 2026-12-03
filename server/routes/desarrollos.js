@@ -29,7 +29,7 @@ import {
     CADENAS, LINEAS, LINEAS_EXIGIDAS, MESES_AVISO_LINEA, MOTIVOS_REPROGRAMACION,
     TIPOS_DECISION, FASES, TOPES_PROPIOS, ARTE_MESES, tareasDe, plazoDe, fechaObjetivoCalculada,
     hitosDe, hitosDeEtapas, semaforoDe, avisoLinea, diasEntre, mesDe,
-    bloquesDe, duracionDe, etapasConFecha, sumarDias, conCadenaDeEmpaque,
+    bloquesDe, duracionDe, etapasConFecha, sumarDias, conCadenaDeEmpaque, conDesfaseResuelto,
 } from '../lib/desarrollos-reglas.js';
 
 export const rutasDesarrollos = Router();
@@ -100,7 +100,7 @@ function loQueFaltaParaAbrir(p) {
 async function plantillaDe(tipo, origen, cliente) {
     const q = cliente ? cliente.query.bind(cliente) : consultar;
     const { rows } = await q(
-        `SELECT orden, bloque, etapa, dias, aplica, rol, offset_dias, es_empaque FROM des_plantillas
+        `SELECT orden, bloque, etapa, dias, aplica, rol, offset_dias, es_empaque, depende_de FROM des_plantillas
           WHERE tipo = $1 AND origen = $2 AND aplica ORDER BY bloque, orden`,
         [tipo, origen]
     );
@@ -112,7 +112,7 @@ async function cadenaEmpaqueDe(tipo, origen, cliente) {
     if (!tipo || !origen) return [];
     const q = cliente ? cliente.query.bind(cliente) : consultar;
     const { rows } = await q(
-        `SELECT orden, etapa, dias, aplica FROM des_plantillas_empaque
+        `SELECT orden, etapa, dias, aplica, depende_de FROM des_plantillas_empaque
           WHERE tipo = $1 AND origen = $2 AND aplica ORDER BY orden`,
         [tipo, origen]
     );
@@ -801,8 +801,17 @@ rutasDesarrollos.get('/plantillas', leer, async (_req, res, next) => {
             for (const origen of ORIGENES) {
                 const etapas = emp.filter((r) => r.tipo === tipo && r.origen === origen);
                 if (!etapas.length) continue;
-                const dias = etapas.filter((e) => e.aplica).reduce((s, e) => s + e.dias, 0);
-                empaques.push({ tipo, origen, etapas, dias,
+                /* La cadena ya no es una fila india: con las dependencias,
+                   varias etapas corren juntas. Se resuelve como un bloque --
+                   dura hasta que termina la ultima -- en vez de sumar. */
+                const resuelta = conDesfaseResuelto(etapas.filter((e) => e.aplica));
+                const dias = resuelta.length
+                    ? Math.max(...resuelta.map((e) => e.offset_dias + e.dias)) : 0;
+                empaques.push({ tipo, origen, dias,
+                                etapas: etapas.map((e) => {
+                                    const r = resuelta.find((x) => x.etapa === e.etapa);
+                                    return { ...e, offset_dias: r ? r.offset_dias : 0 };
+                                }),
                                 meses: Math.round(dias / 30.44 * 10) / 10 });
             }
         }

@@ -1044,7 +1044,13 @@ async function vPlant(){
               /* El desfase es lo que encadena etapas adentro de un mismo
                  tramo: la estabilidad no arranca con el bloque sino cuando
                  terminó la fórmula. */
-              (e.offset_dias?'<div class="rol">arranca a los '+e.offset_dias+' días del tramo</div>':"")+
+              /* La dependencia es el dato; el desfase sale de ella. Se muestra
+                 la dependencia cuando la hay, porque es lo que se entiende y
+                 lo que hay que corregir si está mal. */
+              (e.depende_de&&e.depende_de.length
+                ?'<div class="rol">después de: '+esc(e.depende_de.join(' · '))+
+                 (e.offset_dias?' <span class="nota">(día '+e.offset_dias+' del tramo)</span>':'')+'</div>'
+                :e.offset_dias?'<div class="rol">arranca a los '+e.offset_dias+' días del tramo</div>':"")+
             '</div>'+
             (esAdmin()
               ? '<input class="in" type="number" min="0" style="width:72px" value="'+e.dias+'" data-dias="'+e.id+'" title="Días que dura">'+
@@ -1068,7 +1074,12 @@ async function vPlant(){
         '<b style="font-size:15px">Empaque '+esc(c.tipo)+' · '+esc(c.origen)+'</b>'+
         '<span class="nota"><b>'+c.dias+' días</b> ('+String(c.meses).replace(".",",")+' meses)</span></div>'+
         c.etapas.map((e,i)=>'<div class="tar">'+
-          '<div style="flex:1">'+(i+1)+'. '+esc(e.etapa)+'</div>'+
+          '<div style="flex:1">'+(i+1)+'. '+esc(e.etapa)+
+            (e.depende_de&&e.depende_de.length
+              ?'<div class="rol">después de: '+esc(e.depende_de.join(' · '))+
+               ' <span class="nota">(día '+(e.offset_dias||0)+' de la cadena)</span></div>'
+              :'<div class="rol">arranca con la cadena</div>')+
+          '</div>'+
           (esAdmin()?'<input class="in" type="number" min="0" style="width:80px" value="'+e.dias+'" data-edias="'+e.id+'">'
                     :'<span class="nota">'+e.dias+' d</span>')+
           '</div>').join("")+
