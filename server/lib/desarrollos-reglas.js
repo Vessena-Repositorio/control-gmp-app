@@ -85,8 +85,20 @@ export function conCadenaDeEmpaque(etapasProducto, cadenaEmpaque) {
         .slice().sort((a, b) => a.orden - b.orden);
     if (!cadena.length) return etapasProducto;
 
-    const tema = etapasProducto.find((e) => e.etapa === TEMA_EMPAQUE);
+    /* Las etapas que manda la seccion de empaque. La PRIMERA se reemplaza por
+       la cadena completa y las demas desaparecen: el plazo del empaque tiene
+       que salir de un solo lugar. Sin esto se contaba dos veces, porque el
+       camino traia ademas su propia "Compra de material de empaque" y la
+       cadena ya incluye produccion y embarque.
+
+       El nombre queda como respaldo para las filas que todavia no tengan la
+       marca (es_empaque, migracion 092). */
+    const delEmpaque = etapasProducto
+        .filter((e) => e.es_empaque || e.etapa === TEMA_EMPAQUE)
+        .sort((a, b) => a.bloque - b.bloque || a.orden - b.orden);
+    const tema = delEmpaque[0];
     if (!tema) return etapasProducto;
+    const sobran = new Set(delEmpaque.slice(1));
 
     let acumulado = 0;
     // Se numeran con decimales sobre el orden del tema que reemplazan, para
@@ -109,7 +121,7 @@ export function conCadenaDeEmpaque(etapasProducto, cadenaEmpaque) {
     /* Se renumera al final: `orden` es entero en la base y los decimales
        servian solo para dejar la cadena en su lugar dentro del camino. */
     return etapasProducto
-        .flatMap((e) => (e === tema ? expandida : [e]))
+        .flatMap((e) => (e === tema ? expandida : (sobran.has(e) ? [] : [e])))
         .sort((a, b) => a.bloque - b.bloque || a.orden - b.orden)
         .map((e, i) => ({ ...e, orden: i + 1 }));
 }

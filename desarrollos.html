@@ -1035,7 +1035,13 @@ async function vPlant(){
             (b.etapas.length>1?' (la más larga de '+b.etapas.length+' en paralelo)':'')+
             ' · acumulado '+b.hasta+' d</div>'+
           b.etapas.map(e=>'<div class="tar">'+
-            '<div style="flex:1">'+esc(e.etapa)+'</div>'+
+            '<div style="flex:1">'+esc(e.etapa)+
+              /* Las marcadas no usan su propio número cuando el proyecto elige
+                 una variante: las manda la sección de abajo. Decirlo acá evita
+                 que alguien corrija un número que no se va a usar. */
+              (e.es_empaque?' <span class="bg" style="background:var(--vioL);color:var(--vio)" '+
+                'title="Si el proyecto elige variante de empaque, esta etapa la reemplaza la cadena de abajo y estos días no se usan">la manda el empaque</span>':"")+
+            '</div>'+
             (esAdmin()
               ? '<input class="in" type="number" min="0" style="width:80px" value="'+e.dias+'" data-dias="'+e.id+'">'+
                 '<input class="in" type="number" min="0" style="width:60px" value="'+e.bloque+'" data-bloq="'+e.id+'" title="Bloque">'

@@ -100,7 +100,7 @@ function loQueFaltaParaAbrir(p) {
 async function plantillaDe(tipo, origen, cliente) {
     const q = cliente ? cliente.query.bind(cliente) : consultar;
     const { rows } = await q(
-        `SELECT orden, bloque, etapa, dias, aplica, rol, offset_dias FROM des_plantillas
+        `SELECT orden, bloque, etapa, dias, aplica, rol, offset_dias, es_empaque FROM des_plantillas
           WHERE tipo = $1 AND origen = $2 AND aplica ORDER BY bloque, orden`,
         [tipo, origen]
     );
