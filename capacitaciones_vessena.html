@@ -565,7 +565,7 @@ summary.leg-y:hover{background:var(--g50)!important}
   <input type="file" id="csv-input" accept=".csv,.txt" style="display:none">
   <input type="file" id="xlsx-admin" accept=".xlsx,.xls" style="display:none">
   <div style="font-size:11px;color:var(--g500);margin-bottom:8px;background:#fefce8;padding:8px 12px;border-radius:var(--r);border:1px solid #fef08a">
-    💡 <b>Importar planilla Administración:</b> subí el Excel con las hojas VESSENA, MANPOWER y TERCERISTAS. Los de TERCERISTAS entran como externos: no se les exige la inducción de ingreso. Detecta altas, bajas, tags y mantiene tus sectores asignados.
+    💡 <b>Importar planilla Administración:</b> subí el Excel de Administración. Lee el formato nuevo —una hoja con la columna EMPRESA— y también el viejo, de tres hojas. Quien no sea de Vessena ni de Manpower entra como externo: no se le exige la inducción de ingreso. Un listado solo da de baja a la gente de las empresas que trae. Detecta altas, bajas, tags y mantiene tus sectores asignados.
   </div>
   <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;align-items:flex-end">
     <div class="fg" style="flex:1;min-width:200px"><label>Buscar por nombre</label><input id="prsrch" placeholder="🔍 Escribí un nombre..." autocomplete="off"></div>
@@ -4922,6 +4922,10 @@ const SECTOR_MAP={
   'PLASTICO':'PLASTICOS','PLÁSTICO':'PLASTICOS','PLASTICOS':'PLASTICOS',
   'VENTAS':'VENTAS',
   'MATERIAS PRIMAS':'DEPOSITO MP/COMP',
+  // Del formato nuevo de Administración (03/12/2026): el depósito de materias
+  // primas y componentes figura solo como "COMPONENTES", y Contaduría viene
+  // con la empresa pegada al sector.
+  'COMPONENTES':'DEPOSITO MP/COMP','CONTADURIA VESSENA':'ADMINISTRACION OFIC',
   'LABORATORIO':'CALIDAD','CONTADURIA':'ADMINISTRACION OFIC','CONTADURÍA':'ADMINISTRACION OFIC',
   'ADMINISTRACION':'ADMINISTRACION OFIC','ADMINISTRACION OFIC':'ADMINISTRACION OFIC',
   'ADMINISTRACION PLANTA':'ADMINISTRACION PLANTA',
@@ -5322,7 +5326,27 @@ $('xlsx-admin').addEventListener('change',function(e){
       const excelPeople=[];
       wb.SheetNames.forEach(sheetName=>{
         const ws=wb.Sheets[sheetName];
-        const json=XLSX.utils.sheet_to_json(ws,{defval:''});
+        /* La planilla cambió de formato (Claudia, 03/12/2026). Antes eran tres
+           hojas -VESSENA, MANPOWER, TERCERISTAS- con el encabezado en la
+           primera fila. Ahora es UNA sola hoja, con un título arriba —
+           "PERSONAL GENERAL · fecha" — y el encabezado recién en la segunda:
+
+             N.º | EMPRESA | CÓDIGO | NOMBRE COMPLETO | CÉDULA | SECTOR
+
+           Se leen las filas crudas y se busca el encabezado de verdad: la
+           primera que tenga a la vez algo de NOMBRE y algo de SECTOR. Así
+           entran los dos formatos sin preguntar cuál es, y una fila de título
+           de más no rompe nada. */
+        const filas=XLSX.utils.sheet_to_json(ws,{header:1,defval:''})
+          .map(f=>(f||[]).map(v=>String(v==null?'':v)));
+        const iEnc=filas.findIndex(f=>
+          f.some(v=>/NOMBRE/i.test(v))&&f.some(v=>/SECTOR/i.test(v)));
+        const enc=(iEnc>=0?filas[iEnc]:[]).map(v=>v.toUpperCase().trim());
+        const json=(iEnc>=0?filas.slice(iEnc+1):[]).map(f=>{
+          const o={};
+          enc.forEach((k,i)=>{if(k)o[k]=f[i]==null?'':f[i];});
+          return o;
+        });
         /* El tipo lo manda la HOJA, no el sector. La planilla de Administración
            viene con tres: VESSENA, MANPOWER y TERCERISTAS (Claudia, 30/11/2026,
            pasó la planilla "así es como se sube"). Antes todo lo que no decía
@@ -5338,13 +5362,18 @@ $('xlsx-admin').addEventListener('change',function(e){
           :/TERCER/.test(hoja)?'EXTERNO'
           :'VESSENA';
         json.forEach(row=>{
-          let nombre='',sector='',nro='',ci='';
+          let nombre='',sector='',nro='',ci='',empresa='';
           Object.keys(row).forEach(k=>{
             const kup=k.toUpperCase().trim();
             if(kup.includes('NOMBRE')||kup==='NOMBRE')nombre=String(row[k]||'').trim();
             if(kup.includes('SECTOR')||kup==='SECTOR'||kup==='SECTOR ')sector=String(row[k]||'').trim();
+            // La empresa dejó de ser el nombre de la hoja y pasó a ser una
+            // columna. Es de donde sale el tipo.
+            if(kup==='EMPRESA')empresa=String(row[k]||'').trim();
             if(/C[EÉ]DULA|^C\.?\s?I\.?$|DOCUMENTO/.test(kup))ci=ci||numeroLimpio(row[k]);
-            else if(/N[UÚ]MERO|^N\s?[º°O]\.?$|LEGAJO/.test(kup))nro=nro||numeroLimpio(row[k]);
+            // "CÓDIGO" es el número de empleado en el formato nuevo. La
+            // columna "N.º" NO: esa es el número de fila del listado.
+            else if(/N[UÚ]MERO|LEGAJO|C[OÓ]DIGO/.test(kup))nro=nro||numeroLimpio(row[k]);
           });
           if(!nombre||!sector){
             const vals=Object.values(row).map(v=>String(v||'').trim());
@@ -5354,9 +5383,17 @@ $('xlsx-admin').addEventListener('change',function(e){
           }
           if(nombre&&sector){
             const parsed=parseSectorTags(sector);
+            /* La empresa de la fila le gana al nombre de la hoja: es el dato
+               más específico y el que trae el formato nuevo. Cualquier empresa
+               que no sea Vessena ni Manpower es un tercero, así que entra como
+               EXTERNO y queda fuera del control de inducciones. */
+            const emp=empresa.toUpperCase();
+            const tipo=emp
+              ? (emp.includes('MANPOWER')?'MANPOWER':emp.includes('VESSENA')?'VESSENA':'EXTERNO')
+              : tipoHoja;
             excelPeople.push({
               name:nombre.toUpperCase().replace(/\s+/g,' ').trim(),sectorOrig:sector.toUpperCase(),
-              sectorApp:parsed.sector,tags:parsed.tags,tipo:tipoHoja,sheet:sheetName,
+              sectorApp:parsed.sector,tags:parsed.tags,tipo,empresa:empresa||null,sheet:sheetName,
               nro,ci
             });
           }
@@ -5586,8 +5623,17 @@ $('import-confirm').addEventListener('click',function(){
   // Mark inactive (unless user clicked to keep)
   const mantener=new Set([...document.querySelectorAll('[id^="keep-active-"]')]
     .filter(x=>x.checked).map(x=>x.dataset.name));
+  /* Un listado solo puede dar de baja a la gente de las empresas que trae.
+     El formato nuevo (03/12/2026) es "PERSONAL GENERAL" y viene con Vessena y
+     Manpower nada más: los terceristas no están. Con la regla vieja -- "si no
+     figura en el archivo, está de baja" -- las 14 personas de Cleanway,
+     Limpieza y Packs se daban de baja de un saque, sin que el archivo dijera
+     una palabra sobre ellas. No decir nada no es decir que se fueron. */
+  const tiposDelArchivo=new Set(excelPeople.map(ep=>ep.tipo));
+  const fueraDeAlcance=[];
   PE.forEach(p=>{
     if(p.a===false||finales.has(p.n)||mantener.has(p.n))return;
+    if(!tiposDelArchivo.has(p.tipo||'VESSENA')){fueraDeAlcance.push(p);return;}
     p.a=false;p.fechaBaja=p.fechaBaja||hoy;deactCount++;
   });
 
@@ -5654,7 +5700,14 @@ $('import-confirm').addEventListener('click',function(){
     '• '+finales.size+' personas existentes (sector y fecha alta original preservadas)'+(linkCount?', '+linkCount+' vinculadas a mano':'')+'\n' +
     '• '+addedCount+' incorporaciones\n' +
     '• '+deactCount+' marcados inactivos'+(unificar.length?'\n• '+unificar.length+' duplicado(s) unificado(s)':'')+(reactCount?'\n• '+reactCount+' reactivados (se les limpió la fecha de baja)':'')+
-    (newSectors.length?'\n• Nuevos sectores: '+newSectors.join(', '):''));
+    (newSectors.length?'\n• Nuevos sectores: '+newSectors.join(', '):'')+
+    /* A quién no miró este archivo, dicho. Si no se dice, un "0 inactivos"
+       se lee como "no se fue nadie" cuando en realidad hay gente de la que
+       el listado no habla. */
+    (fueraDeAlcance.length?'\n• '+fueraDeAlcance.length+' quedaron como estaban: el archivo trae '+
+      [...tiposDelArchivo].join(' y ')+', y de ellos no dice nada ('+
+      fueraDeAlcance.slice(0,6).map(p=>p.n).join(', ')+
+      (fueraDeAlcance.length>6?' y '+(fueraDeAlcance.length-6)+' más':'')+')':''));
 });
 
 // Export personnel
