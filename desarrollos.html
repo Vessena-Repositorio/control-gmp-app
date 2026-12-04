@@ -1348,6 +1348,25 @@ async function vPlant(){
   const nDelCamino=[...new Set((d.caminos||[]).flatMap(c=>c.etapas.map(x=>x.etapa)))];
   const opc=(e,campo,nombres,ya)=>nombres.filter(n=>n!==e.etapa&&!ya.has(n)).map(n=>
     '<option value="'+esc(n)+'"'+(e[campo]===n?" selected":"")+'>'+esc(n)+'</option>').join("");
+  /* El desplegable de una regla de variante. Las opciones son los temas de SU
+     camino y de SU cadena: acá sí se sabe exactamente cuáles van a estar en el
+     plan, al contrario que en la plantilla, donde la etiqueta todavía no se
+     eligió. */
+  const VREL={
+    vemp: {campo:"empieza_con", vacio:"— arranca solo —", tit:ARRANCA},
+    vterm:{campo:"termina_con", vacio:"— cierra solo —",  tit:CIERRA},
+    vpron:{campo:"pronto_para", vacio:"— sin plazo —",    tit:PRONTO}};
+  const selVar=(marca,v,d)=>{
+    const r=VREL[marca];
+    const cam=(d.caminos||[]).find(c=>c.tipo===v.tipo&&c.origen===v.origen);
+    const cad=(d.empaques||[]).find(c=>c.tipo===v.empaque_tipo&&c.origen===v.empaque_origen);
+    const nn=[...new Set([...((cam&&cam.etapas)||[]).map(x=>x.etapa),
+                          ...((cad&&cad.etapas)||[]).map(x=>x.etapa)])].filter(n=>n!==v.etapa);
+    return '<select class="in" style="width:150px" data-'+marca+'="'+v.id+'" title="'+r.tit+'">'+
+      '<option value="">'+r.vacio+'</option>'+
+      nn.map(n=>'<option value="'+esc(n)+'"'+(v[r.campo]===n?" selected":"")+'>'+esc(n)+'</option>').join("")+
+    '</select>';
+  };
   const selRel=(marca,e,hermanos)=>{
     const r=REL[marca];
     const propios=(hermanos||[]).map(h=>h.etapa);
@@ -1484,6 +1503,47 @@ async function vPlant(){
                     :'<span class="nota">'+e.dias+' d'+(e.dias_ocupa>e.dias?' · ocupa '+e.dias_ocupa:'')+'</span>')+
           '</div>').join("")+
       '</div>').join("")+
+    /* Las reglas que dependen de la VARIANTE de empaque, no del tipo de
+       producto. Van aparte porque son del cruce de los dos: la plantilla del
+       camino es una sola para todos los Complejos locales, y la etiqueta la
+       elige cada proyecto. Sin esta sección serían reglas invisibles: andarían,
+       pero nadie sabría que existen hasta abrir un proyecto y ver una fecha
+       distinta de la que esperaba. */
+    ((d.variantes||[]).length
+      ? '<h1 class="pag" style="margin-top:22px">Reglas según la etiqueta</h1>'+
+        '<p class="pag-sub">Un mismo camino puede comportarse distinto según la <b>variante de empaque</b> que elija el proyecto: '+
+          'dos Complejos locales, uno con etiqueta simple importada y otro con etiqueta compleja local, comparten plantilla y no '+
+          'necesariamente costean en el mismo momento. Estas reglas se aplican <b>encima</b> de la plantilla cuando el proyecto '+
+          'elige esa etiqueta.<br>'+
+          'Los <b>días</b> y las <b>relaciones</b> se corrigen acá. Para <b>agregar o quitar</b> una regla hace falta una migración: '+
+          'decímelo y la hago.</p>'+
+        (d.variantes||[]).map(v=>
+          '<div class="card"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:baseline">'+
+            '<b style="font-size:15px">'+esc(v.tipo==="Estandar"?"Estándar":v.tipo)+' '+esc(v.origen)+
+              ' <span class="nota">con etiqueta</span> '+esc(v.empaque_tipo)+' '+esc(v.empaque_origen)+'</b>'+
+            '<span class="nota">cambia <b>'+esc(v.etapa)+'</b></span></div>'+
+          (v.nota?'<div class="aviso-dato" style="margin-top:8px">'+esc(v.nota)+'</div>':"")+
+          '<div class="tar"><div style="flex:1">'+esc(v.etapa)+
+            /* Qué le cambia, dicho en palabras: una tabla de columnas con
+               NULLs no se entiende, y lo que importa es el efecto. */
+            '<div class="rol">'+
+              ([(v.depende_de&&v.depende_de.length
+                  ?'después de: '+v.depende_de.map(esc).join(" · ")
+                  :(v.depende_de?'sin esperar a nadie':null)),
+               (v.empieza_con?'arranca con: '+esc(v.empieza_con):null),
+               (v.termina_con?'no cierra antes que: '+esc(v.termina_con):null),
+               (v.pronto_para?'pronto para: '+esc(v.pronto_para):null),
+               (v.dias!=null?'dura '+v.dias+' días':null),
+               (v.bloque!=null?'tramo '+v.bloque:null),
+              ].filter(Boolean).join(' · ')||'no cambia nada')+
+            '</div></div>'+
+            (esAdmin()
+              ? '<input class="in" type="number" min="0" style="width:72px" value="'+(v.dias==null?"":v.dias)+'" '+
+                  'data-vdias="'+v.id+'" title="Días que dura con esta etiqueta. Vacío = los de la plantilla.">'+
+                selVar("vemp",v,d)+selVar("vterm",v,d)+selVar("vpron",v,d)
+              : "")+
+          '</div></div>').join("")
+      : "")+
     (esAdmin()?'<div class="nota">Los cambios se guardan al salir del campo.</div>':"");
 
   /* Los días y el tramo son números; el carril y "termina con" son texto. Con
@@ -1491,7 +1551,8 @@ async function vPlant(){
      servidor contestaba "Carril desconocido". */
   const NUM=new Set(["dias","bloque","offset_dias"]);
   const guardar=async(ruta,id,campo,valor)=>{
-    try{await api(ruta+id,{method:"PUT",body:JSON.stringify({[campo]:NUM.has(campo)?Number(valor):valor})});vPlant();}
+    const v=NUM.has(campo)?(valor===""?null:Number(valor)):valor;
+    try{await api(ruta+id,{method:"PUT",body:JSON.stringify({[campo]:v})});vPlant();}
     catch(e){aviso(e.message,"bad");}
   };
   document.querySelectorAll("[data-dias]").forEach(i=>i.onchange=()=>guardar("/plantillas/",i.dataset.dias,"dias",i.value));
@@ -1505,6 +1566,10 @@ async function vPlant(){
   document.querySelectorAll("[data-eemp]").forEach(i=>i.onchange=()=>guardar("/plantillas-empaque/",i.dataset.eemp,"empieza_con",i.value));
   document.querySelectorAll("[data-pron]").forEach(i=>i.onchange=()=>guardar("/plantillas/",i.dataset.pron,"pronto_para",i.value));
   document.querySelectorAll("[data-epron]").forEach(i=>i.onchange=()=>guardar("/plantillas-empaque/",i.dataset.epron,"pronto_para",i.value));
+  document.querySelectorAll("[data-vdias]").forEach(i=>i.onchange=()=>guardar("/plantillas-variante/",i.dataset.vdias,"dias",i.value));
+  document.querySelectorAll("[data-vemp]").forEach(i=>i.onchange=()=>guardar("/plantillas-variante/",i.dataset.vemp,"empieza_con",i.value));
+  document.querySelectorAll("[data-vterm]").forEach(i=>i.onchange=()=>guardar("/plantillas-variante/",i.dataset.vterm,"termina_con",i.value));
+  document.querySelectorAll("[data-vpron]").forEach(i=>i.onchange=()=>guardar("/plantillas-variante/",i.dataset.vpron,"pronto_para",i.value));
 }
 
 /* ───────── Roles ───────── */

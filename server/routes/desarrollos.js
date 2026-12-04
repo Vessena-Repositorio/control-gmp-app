@@ -152,6 +152,60 @@ async function cadenaEmpaqueDe(tipo, origen, cliente) {
 }
 
 /**
+ * Las reglas que valen solo para una variante de empaque (107).
+ *
+ * La plantilla del camino es una por tipo x origen del PRODUCTO, y la variante
+ * del EMPAQUE la elige cada proyecto. Dos Complejos locales con etiquetas
+ * distintas comparten plantilla y pueden tener que costear en momentos
+ * distintos, asi que la regla no cabe en la plantilla: vive aparte y se aplica
+ * encima.
+ */
+async function variantesDe(tipo, origen, empaqueTipo, empaqueOrigen, cliente) {
+    if (!tipo || !origen || !empaqueTipo || !empaqueOrigen) return [];
+    const q = cliente ? cliente.query.bind(cliente) : consultar;
+    const { rows } = await q(
+        `SELECT etapa, dias, bloque, offset_dias, depende_de, empieza_con,
+                termina_con, pronto_para, nota
+           FROM des_plantillas_variante
+          WHERE tipo = $1 AND origen = $2
+            AND empaque_tipo = $3 AND empaque_origen = $4`,
+        [tipo, origen, empaqueTipo, empaqueOrigen]
+    );
+    return rows;
+}
+
+/**
+ * La plantilla con las reglas de la variante encima.
+ *
+ * Una columna en NULL no cambia nada. `depende_de` vacio SI cambia -- borra las
+ * dependencias -- y es el caso que hacia falta: el costeo con etiqueta simple
+ * importada tiene que arrancar ANTES de lo que decia su dependencia, y de dos
+ * fechas el motor se queda con la mas tardia. Sin borrarla, agregar
+ * `empieza_con` no adelantaria nada.
+ */
+function conVariante(etapas, variantes) {
+    if (!variantes || !variantes.length) return etapas;
+    const porEtapa = new Map(variantes.map((v) => [v.etapa, v]));
+    return etapas.map((e) => {
+        const v = porEtapa.get(e.etapa);
+        if (!v) return e;
+        const puesto = { ...e };
+        for (const c of ['dias', 'bloque', 'offset_dias', 'empieza_con',
+                         'termina_con', 'pronto_para']) {
+            if (v[c] !== null && v[c] !== undefined) puesto[c] = v[c];
+        }
+        if (v.depende_de !== null && v.depende_de !== undefined) {
+            puesto.depende_de = v.depende_de;
+            // Sin dependencias el desfase vuelve a ser el cargado a mano, que
+            // para un tema mudado al tramo de la formula (102) es 0.
+            if (!v.depende_de.length && (v.offset_dias === null || v.offset_dias === undefined))
+                puesto.offset_dias = 0;
+        }
+        return puesto;
+    });
+}
+
+/**
  * El tema con el que otro se cierra (`termina_con`, 101) o arranca
  * (`empieza_con`, 102), validado contra sus hermanos.
  *
@@ -213,7 +267,13 @@ async function porPlantilla(p, cliente) {
     const base = excluidos.length ? todas.filter((e) => !excluidos.includes(e.etapa)) : todas;
     const cadena = (p.origen === 'local')
         ? await cadenaEmpaqueDe(p.empaque_tipo, p.empaque_origen, cliente) : [];
-    const etapas = conCadenaDeEmpaque(base, cadena);
+    /* Las reglas que valen solo para esta variante de empaque (107) se aplican
+       ANTES de meter la cadena: son del camino del producto, y lo que cambian
+       -- cuando arranca el costeo, por ejemplo -- tiene que estar resuelto para
+       cuando se calculen los desfases. */
+    const variantes = (p.origen === 'local')
+        ? await variantesDe(p.tipo, p.origen, p.empaque_tipo, p.empaque_origen, cliente) : [];
+    const etapas = conCadenaDeEmpaque(conVariante(base, variantes), cadena);
     const dias = duracionDe(etapas);
     return {
         dias,
@@ -990,7 +1050,13 @@ rutasDesarrollos.get('/plantillas', leer, async (_req, res, next) => {
                                 meses: Math.round(dias / 30.44 * 10) / 10 });
             }
         }
-        res.json({ ok: true, caminos, empaques });
+        /* Las reglas por variante de empaque (107), aparte: no son de un camino
+           ni de una cadena sino del cruce de los dos, y en la pantalla tienen
+           que poder leerse sin tener que abrir un proyecto para descubrirlas. */
+        const { rows: vars } = await consultar(
+            `SELECT * FROM des_plantillas_variante
+              ORDER BY tipo, origen, empaque_tipo, empaque_origen, etapa`);
+        res.json({ ok: true, caminos, empaques, variantes: vars });
     } catch (err) { next(err); }
 });
 
@@ -1063,6 +1129,67 @@ rutasDesarrollos.put('/plantillas/:id', administrar, async (req, res, next) => {
             rows[0].tipo + ' ' + rows[0].origen + ' · ' + rows[0].etapa + ': ' +
             rows[0].dias + ' días, bloque ' + rows[0].bloque);
         res.json({ ok: true, etapa: rows[0] });
+    } catch (err) { next(err); }
+});
+
+/**
+ * Un nombre que la regla de variante puede apuntar.
+ *
+ * Aca si se puede acotar bien, al contrario que en las plantillas: la fila dice
+ * de que camino y de que variante de empaque es, asi que se sabe exactamente
+ * que temas van a estar en el plano. Se acepta un tema de ese camino o uno de
+ * esa cadena, y nada mas.
+ */
+async function temaDeVariante(b, id, campo) {
+    if (b[campo] === undefined) return null;
+    const nombre = texto(b[campo], 200);
+    if (!nombre) return null;
+    const { rows } = await consultar(
+        `SELECT 1 FROM des_plantillas_variante v
+          WHERE v.id = $1
+            AND (EXISTS (SELECT 1 FROM des_plantillas p
+                          WHERE p.tipo = v.tipo AND p.origen = v.origen
+                            AND p.etapa = $2)
+              OR EXISTS (SELECT 1 FROM des_plantillas_empaque c
+                          WHERE c.tipo = v.empaque_tipo AND c.origen = v.empaque_origen
+                            AND c.etapa = $2))`,
+        [id, nombre]);
+    if (!rows.length)
+        throw fallo(400, 'No existe ningún tema "' + nombre + '" en ese camino ni en esa cadena.');
+    return nombre;
+}
+
+rutasDesarrollos.put('/plantillas-variante/:id', administrar, async (req, res, next) => {
+    try {
+        const id = Number(req.params.id);
+        const b = req.body || {};
+        /* Vacio o null = borrar el override y volver a los dias de la
+           plantilla. Es distinto de no mandar el campo, que no lo toca. */
+        const dias = (b.dias === undefined || b.dias === null || b.dias === '')
+            ? null : Math.max(0, Math.round(Number(b.dias) || 0));
+        const empieza = await temaDeVariante(b, id, 'empieza_con');
+        const termina = await temaDeVariante(b, id, 'termina_con');
+        const pronto = await temaDeVariante(b, id, 'pronto_para');
+        const { rows } = await consultar(
+            `UPDATE des_plantillas_variante SET
+                dias = CASE WHEN $3 THEN $4 ELSE dias END,
+                empieza_con = CASE WHEN $5 THEN $6 ELSE empieza_con END,
+                termina_con = CASE WHEN $7 THEN $8 ELSE termina_con END,
+                pronto_para = CASE WHEN $9 THEN $10 ELSE pronto_para END,
+                actualizado_en = now(), actualizado_por = $2
+              WHERE id = $1 RETURNING *`,
+            [id, quien(req),
+             b.dias !== undefined, dias,
+             b.empieza_con !== undefined, empieza,
+             b.termina_con !== undefined, termina,
+             b.pronto_para !== undefined, pronto]
+        );
+        if (!rows.length) throw fallo(404, 'No existe esa regla de variante.');
+        const r = rows[0];
+        await anotar(req, null, 'regla de variante',
+            r.tipo + ' ' + r.origen + ' con empaque ' + r.empaque_tipo + ' ' + r.empaque_origen +
+            ' · ' + r.etapa);
+        res.json({ ok: true, regla: r });
     } catch (err) { next(err); }
 });
 
