@@ -112,9 +112,50 @@ dl.datos dt{color:var(--txS)}dl.datos dd{text-align:right;font-weight:600}
 .barras .t i{display:block;height:100%;background:var(--pri)}
 @media (max-width:640px){.barras .b{grid-template-columns:1fr}}
 
+/* Gantt. Se dibuja con divs y porcentajes, no con SVG: así la columna de
+   nombres queda quieta al desplazar en el teléfono y al imprimir el navegador
+   reparte el ancho solo. */
+.gw{overflow-x:auto;border:1px solid var(--brd);border-radius:9px;background:var(--srf);margin-bottom:10px}
+.gan{min-width:600px;padding:10px 12px 12px;font-size:12px}
+.gan .gr{display:grid;grid-template-columns:var(--gl,210px) 1fr;gap:10px;align-items:center}
+.gan .gnom{position:sticky;left:0;background:var(--srf);z-index:4;padding-right:4px;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* Las dos capas cubren solo la zona de las barras -- ni la columna de nombres
+   ni la referencia de abajo: las líneas de mes por detrás, la de hoy delante.
+   Van medidas contra .gcuerpo, que es justo el alto de los renglones. */
+.gan .gcuerpo{position:relative}
+.gan .gcapa{position:absolute;left:calc(var(--gl,210px) + 10px);right:0;
+  top:28px;bottom:0;pointer-events:none}
+.gan .gcapa.atras{z-index:0}
+.gan .gcapa.frente{z-index:3}
+.gan .gpista{position:relative;height:19px}
+.gan .gpista::before{content:"";position:absolute;left:0;right:0;top:8px;height:3px;
+  background:var(--brdL);border-radius:2px}
+.gan .gb{position:absolute;top:3px;height:13px;min-width:3px;border-radius:3px;
+  background:var(--pri);box-sizing:border-box}
+.gan .gb.hecha{background:var(--grn)}
+.gan .gb.venc{background:var(--red)}
+.gan .gb.cerca{background:var(--wrn)}
+.gan .gb.na{background:transparent;border:1px dashed var(--txM)}
+/* El eje: una línea por mes, con el nombre arriba. */
+.gan .geje{position:relative;height:16px;margin-bottom:2px}
+.gan .geje span{position:absolute;top:0;font-size:10px;color:var(--txM);white-space:nowrap;
+  transform:translateX(-50%)}
+.gan .grejilla{position:absolute;top:0;bottom:0;width:1px;background:var(--brdL)}
+.gan .ghoy{position:absolute;top:0;bottom:0;width:1px;background:var(--red);z-index:1}
+.gan .ghoy i{position:absolute;top:-1px;left:2px;font-size:9.5px;color:var(--red);
+  font-style:normal;white-space:nowrap}
+.gan .gtramo{font-size:10.5px;text-transform:uppercase;letter-spacing:.04em;color:var(--txS);
+  padding:7px 0 2px;border-top:1px solid var(--brdL);margin-top:4px}
+.gan .gtramo:first-child{border-top:0;margin-top:0;padding-top:0}
+.gan .gdias{font-size:10.5px;color:var(--txM);white-space:nowrap}
+.gan .gr.gcab{align-items:end}
+@media (max-width:640px){.gan{--gl:120px}}
+
 .aviso-dato{font-size:11.5px;color:var(--txS);margin-top:4px;line-height:1.5}
 .nota{font-size:11.5px;color:var(--txS)}
-@media print{.side{display:none}.main{margin:0}.btn{display:none}.card{break-inside:avoid}}
+@media print{.side{display:none}.main{margin:0}.btn{display:none}.card{break-inside:avoid}
+  .gw{overflow:visible;break-inside:avoid}.gan{min-width:0}}
 </style>
 <body>
 <div id="app"></div>
@@ -438,6 +479,15 @@ function formAlta(){
             esc(tipo==="Estandar"?"Estándar":tipo)+' '+esc(ori)+' es <b>'+r.panel_meses+' meses</b>: '+
             (r.difiere>0?"la plantilla da "+String(r.difiere).replace(".",",")+" meses más"
                         :"la plantilla da "+String(Math.abs(r.difiere)).replace(".",",")+" meses menos")+'.</div>':"")+
+        /* El Gantt antes de la lista: la fecha objetivo sola no dice si el
+           plan es razonable, y acá se ve cuánto de todo es una sola cadena
+           larga. Sin marcar "hoy" ni pintar atrasos: el proyecto todavía no
+           existe, así que nada puede estar vencido. */
+        '<div style="margin-top:8px">'+
+        gantt([].concat(...r.bloques.map(b=>b.etapas.map(e=>({
+          etapa:e.etapa,bloque:b.bloque,dias:e.dias,
+          desde:e.fecha_inicio,hasta:e.fecha,
+        })))),null)+'</div>'+
         '<div class="aviso-dato" style="color:inherit;margin-top:6px">'+
         /* Un renglón por tema, con su fecha. Comparten el arranque del tramo,
            no el final: cada uno dura lo suyo. */
@@ -496,6 +546,124 @@ function formAlta(){
   };
 }
 
+/* ───────── Gantt ─────────
+
+   El plan ya tenía todas las fechas; lo que agrega el Gantt es ver de un saque
+   qué corre en paralelo y qué espera a qué. En una lista de renglones eso hay
+   que reconstruirlo con la vista, y es justo el dato que el módulo existe para
+   mostrar: los tramos corren uno detrás del otro, pero los temas de adentro
+   van juntos salvo los que dependen de otro.
+
+   Recibe filas {etapa, bloque, desde, hasta, dias, estado, hecha} y no sabe de
+   dónde salieron: las usa la ficha de un proyecto abierto y también la vista
+   previa de uno que todavía no existe. */
+const diaMs=86400000;
+const aDia=(s)=>Date.parse(s+"T00:00:00Z");
+const deDia=(n)=>new Date(n).toISOString().slice(0,10);
+const MESES=["ene","feb","mar","abr","may","jun","jul","ago","set","oct","nov","dic"];
+
+function gantt(filas,hoy){
+  const f=(filas||[]).filter(x=>x.desde&&x.hasta);
+  /* Una barra necesita arranque y fin. Los proyectos abiertos antes de que el
+     plan guardara el arranque de cada tema tienen etapas sin él, y esas no se
+     pueden dibujar: se dicen, no se descuentan en silencio. */
+  const sinFecha=(filas||[]).filter(x=>!(x.desde&&x.hasta)).map(x=>x.etapa);
+  if(!f.length)return sinFecha.length
+    ? '<div class="aviso-dato" style="color:var(--wrn);margin-bottom:8px">Sin Gantt: '+
+      'este proyecto se abrió antes de que el plan guardara cuándo arranca cada tema, '+
+      'y sin arranque no hay barra. El plan está completo en la lista de abajo.</div>':"";
+
+  /* El eje arranca el 1º del mes de la primera etapa y termina el 1º del mes
+     siguiente al final: así las líneas caen en cambios de mes y no en fechas
+     cualesquiera. */
+  const d0=new Date(Math.min(...f.map(x=>aDia(x.desde))));
+  const d1=new Date(Math.max(...f.map(x=>aDia(x.hasta))));
+  const ini=Date.UTC(d0.getUTCFullYear(),d0.getUTCMonth(),1);
+  const fin=Date.UTC(d1.getUTCFullYear(),d1.getUTCMonth()+1,1);
+  const largo=fin-ini||diaMs;
+  const pc=(ms)=>((ms-ini)/largo*100);
+
+  /* Los meses del eje. Si son muchos, se nombra uno de cada dos o de cada tres
+     para que las etiquetas no se pisen; las líneas van todas. */
+  const meses=[];
+  for(let d=new Date(ini);d.getTime()<fin;d=new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,1)))
+    meses.push(d);
+  const salto=meses.length>24?3:(meses.length>13?2:1);
+  const rejilla=meses.map(d=>
+    '<div class="grejilla" style="left:'+pc(d.getTime()).toFixed(3)+'%"></div>').join("");
+  /* El primero se alinea a la izquierda en vez de centrarse en su línea: si no,
+     la mitad del rótulo queda cortada contra la columna de nombres. */
+  const rotulos=meses.map((d,i)=>i%salto?"":
+    '<span style="left:'+pc(d.getTime()).toFixed(3)+'%'+(i?"":";transform:none")+'">'+
+      MESES[d.getUTCMonth()]+
+      (d.getUTCMonth()===0||i===0?" "+String(d.getUTCFullYear()).slice(2):"")+'</span>').join("");
+
+  const hoyMs=hoy?aDia(hoy):null;
+  const marcaHoy=(hoyMs!==null&&hoyMs>=ini&&hoyMs<=fin)
+    ? '<div class="ghoy" style="left:'+pc(hoyMs).toFixed(3)+'%"><i>hoy</i></div>':"";
+
+  /* Un renglón por tema, agrupados por tramo. El orden de adentro es por fecha
+     de arranque, que es lo que hace legible el encadenado. */
+  const porTramo={};
+  f.forEach(x=>{(porTramo[x.bloque]=porTramo[x.bloque]||[]).push(x);});
+  const tramos=Object.keys(porTramo).map(Number).sort((a,b)=>a-b);
+
+  const clase=(x)=>{
+    if(x.estado==="no_aplica")return "na";
+    if(x.hecha||x.estado==="hecha")return "hecha";
+    if(hoyMs===null)return "";
+    if(aDia(x.hasta)<hoyMs)return "venc";
+    if(aDia(x.hasta)<=hoyMs+30*diaMs)return "cerca";
+    return "";
+  };
+
+  const cuerpo=tramos.map(b=>{
+    const lista=porTramo[b].slice().sort((p,q)=>aDia(p.desde)-aDia(q.desde)||(p.orden||0)-(q.orden||0));
+    const desde=Math.min(...lista.map(x=>aDia(x.desde)));
+    const hasta=Math.max(...lista.map(x=>aDia(x.hasta)));
+    const cab=tramos.length>1
+      ? '<div class="gtramo">Tramo '+b+' · '+fd(deDia(desde))+' a '+fd(deDia(hasta))+
+        (lista.length>1?' · '+lista.length+' temas':"")+'</div>':"";
+    return cab+lista.map(x=>{
+      const a=aDia(x.desde),z=aDia(x.hasta);
+      const izq=pc(a),anc=Math.max((z-a)/largo*100,0);
+      return '<div class="gr">'+
+        '<div class="gnom" title="'+esc(x.etapa)+'">'+esc(x.etapa)+'</div>'+
+        '<div class="gpista"><div class="gb '+clase(x)+'" style="left:'+izq.toFixed(3)+
+          '%;width:'+anc.toFixed(3)+'%" title="'+esc(x.etapa)+': '+fd(x.desde)+' a '+fd(x.hasta)+
+          ' · '+(x.dias||0)+' días'+(x.estado==="no_aplica"?" · no aplica":"")+'"></div></div>'+
+      '</div>';
+    }).join("");
+  }).join("");
+
+  /* La referencia nombra solo los colores que están en pantalla: explicar uno
+     que no se ve es ruido. En la vista previa no hay estados, así que no va. */
+  const presentes=new Set(f.map(clase));
+  const leyenda=hoyMs===null?"":
+    '<div class="gdias" style="display:flex;gap:14px;flex-wrap:wrap;margin-top:9px">'+
+    [["","pendiente"],["cerca","vence en menos de un mes"],["venc","fecha pasada"],
+     ["hecha","hecha"],["na","no aplica"]]
+      .filter(([c])=>presentes.has(c))
+      .map(([c,t])=>'<span style="display:inline-flex;align-items:center;gap:5px">'+
+        '<i class="gb '+c+'" style="position:static;display:inline-block;width:15px;height:9px"></i>'+
+        t+'</span>').join("")+'</div>';
+
+  return '<div class="gw"><div class="gan"><div class="gcuerpo">'+
+    '<div class="gr gcab"><div class="gnom gdias">'+
+      fd(deDia(Math.min(...f.map(x=>aDia(x.desde)))))+' → '+
+      fd(deDia(Math.max(...f.map(x=>aDia(x.hasta)))))+'</div>'+
+    '<div class="geje">'+rotulos+'</div></div>'+
+    '<div class="gcapa atras">'+rejilla+'</div>'+
+    cuerpo+
+    '<div class="gcapa frente">'+marcaHoy+'</div>'+
+  '</div>'+leyenda+
+    (sinFecha.length?'<div class="aviso-dato" style="color:var(--wrn);margin-top:8px">'+
+      'Sin dibujar '+(sinFecha.length===1?'un tema':sinFecha.length+' temas')+
+      ', porque no tienen fecha de arranque guardada: <b>'+
+      sinFecha.map(esc).join('</b>, <b>')+'</b>. Están en la lista de abajo.</div>':"")+
+  '</div></div>';
+}
+
 /* ───────── Ficha del proyecto ───────── */
 
 async function abrirFicha(id){
@@ -508,6 +676,14 @@ async function abrirFicha(id){
   const etapas=d.etapas||[];
   const porBloque={};
   etapas.forEach(e=>{(porBloque[e.bloque]=porBloque[e.bloque]||[]).push(e);});
+
+  /* El Gantt del plan. Solo para los proyectos que corren por plantilla: los
+     viejos tienen hitos sueltos sin fecha de arranque, y una barra sin arranque
+     no es una barra. */
+  const ganttHtml=p.por_plantilla?gantt(etapas.map(e=>({
+    etapa:e.etapa,bloque:e.bloque,orden:e.orden,dias:e.dias,
+    desde:e.fecha_inicio,hasta:e.fecha_fin,estado:e.estado,
+  })),hoy):"";
 
   const hitosHtml=p.hitos.length?p.hitos.map(h=>{
     const dias=h.fecha?Math.round((Date.parse(h.fecha+"T00:00:00Z")-Date.parse(hoy+"T00:00:00Z"))/86400000):null;
@@ -626,6 +802,10 @@ async function abrirFicha(id){
     ((p.temas_excluidos&&p.temas_excluidos.length)
       ? '<div class="aviso-dato" style="margin-bottom:8px">Este desarrollo <b>no lleva</b> '+
         p.temas_excluidos.map(esc).join(", ")+', así que no están en el plan ni en la fecha.</div>':"")+
+    /* El mismo plan dos veces, a propósito: el Gantt para ver el calendario y
+       qué corre junto, y abajo los renglones, que son los que se marcan y
+       dicen el detalle. */
+    ganttHtml+
     planHtml+(p.por_plantilla?'':topesHtml)+
 
     (p.decisiones.length?'<h3>Decisiones que lo traban</h3>'+p.decisiones.map(x=>
