@@ -155,28 +155,42 @@ async function cadenaEmpaqueDe(tipo, origen, cliente) {
  * El tema con el que otro se cierra (`termina_con`, 101) o arranca
  * (`empieza_con`, 102), validado contra sus hermanos.
  *
- * Tiene que ser el nombre de OTRO tema del MISMO camino o de la misma cadena.
- * Un nombre con una falta de ortografia no estiraria ni correria nada y no se
- * notaria -- es el mismo silencio de las dependencias colgadas que hubo que
- * limpiar en la 097 -- asi que se rechaza en vez de guardarse. Vacio borra la
- * relacion.
+ * Tiene que ser un nombre que el motor pueda resolver: otro tema del MISMO
+ * camino (o de la misma cadena), o cualquier tema de la OTRA tabla. Lo segundo
+ * hace falta de verdad: la cotizacion de componentes arranca con la solicitud
+ * de muestras del material de empaque, que vive en la cadena y entra al tramo
+ * del camino cuando el proyecto elige variante (103).
+ *
+ * Ese medio no se puede acotar mas. Cual de las cuatro cadenas entra lo decide
+ * cada proyecto al abrirse, asi que desde la plantilla no hay forma de saber si
+ * el nombre va a estar: si no esta, el motor lo ignora solo, como cualquier
+ * relacion colgada.
+ *
+ * Lo que si se corta es la falta de ortografia -- un nombre que no existe en
+ * ninguna de las dos tablas no estiraria ni correria nada y no se notaria, que
+ * es el silencio que hubo que limpiar en la 097. Vacio borra la relacion.
  *
  * Devuelve null cuando el pedido no trae el campo; quien llama mira
  * `b[campo] !== undefined` para saber si tiene que escribir.
  */
 async function temaHermano(b, id, tabla, campo) {
     if (b[campo] === undefined) return null;
-    if (!['des_plantillas', 'des_plantillas_empaque'].includes(tabla))
-        throw fallo(500, 'Tabla desconocida.');
+    const otra = { des_plantillas: 'des_plantillas_empaque',
+                   des_plantillas_empaque: 'des_plantillas' }[tabla];
+    if (!otra) throw fallo(500, 'Tabla desconocida.');
     const nombre = texto(b[campo], 200);
     if (!nombre) return null;
     const { rows } = await consultar(
         `SELECT 1 FROM ${tabla} f
-           JOIN ${tabla} h ON h.tipo = f.tipo AND h.origen = f.origen AND h.id <> f.id
-          WHERE f.id = $1 AND h.etapa = $2`,
+          WHERE f.id = $1
+            AND (EXISTS (SELECT 1 FROM ${tabla} h
+                          WHERE h.tipo = f.tipo AND h.origen = f.origen
+                            AND h.id <> f.id AND h.etapa = $2)
+              OR EXISTS (SELECT 1 FROM ${otra} o WHERE o.etapa = $2))`,
         [id, nombre]);
     if (!rows.length)
-        throw fallo(400, 'No hay ningún otro tema "' + nombre + '" en ese mismo camino.');
+        throw fallo(400, 'No existe ningún tema "' + nombre + '". ' +
+                         'Tiene que ser otro tema del mismo camino o uno de la cadena del empaque.');
     return nombre;
 }
 

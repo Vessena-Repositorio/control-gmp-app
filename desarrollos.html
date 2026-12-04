@@ -1285,21 +1285,40 @@ async function vPlant(){
      cadena, porque la relación vale ahí adentro: por eso es un desplegable y
      no un campo libre, donde una falta de ortografía no movería nada y no se
      notaría. */
+  const CIERRA="Este tema no se cierra antes que el elegido. Lo estira; nunca lo acorta.";
+  const ARRANCA="Este tema arranca el mismo día que el elegido, no cuando aquel termina.";
+  /* `cadena` dice de qué tabla es la fila, y con eso qué nombres se le ofrecen
+     del otro lado. Va explícito: las marcas "emp" y "eemp" empiezan igual. */
   const REL={
-    term:{campo:"termina_con",vacio:"— cierra solo —",
-          tit:"Este tema no se cierra antes que el elegido. Lo estira; nunca lo acorta."},
-    eterm:{campo:"termina_con",vacio:"— cierra solo —",
-          tit:"Este tema no se cierra antes que el elegido. Lo estira; nunca lo acorta."},
-    emp:{campo:"empieza_con",vacio:"— arranca solo —",
-          tit:"Este tema arranca el mismo día que el elegido, no cuando aquel termina."},
-    eemp:{campo:"empieza_con",vacio:"— arranca solo —",
-          tit:"Este tema arranca el mismo día que el elegido, no cuando aquel termina."}};
+    term: {campo:"termina_con", vacio:"— cierra solo —",  tit:CIERRA,  cadena:false},
+    emp:  {campo:"empieza_con", vacio:"— arranca solo —", tit:ARRANCA, cadena:false},
+    eterm:{campo:"termina_con", vacio:"— cierra solo —",  tit:CIERRA,  cadena:true},
+    eemp: {campo:"empieza_con", vacio:"— arranca solo —", tit:ARRANCA, cadena:true}};
+  /* Los nombres de la otra tabla, que el motor también puede resolver: la
+     cadena del empaque entra al tramo del camino cuando el proyecto elige
+     variante, así que un tema del camino puede arrancar con uno de la cadena
+     —la cotización de componentes con la solicitud de muestras del material—
+     y al revés. Van en su propio grupo para que se vea de dónde salen. */
+  const nDelEmpaque=[...new Set((d.empaques||[]).flatMap(c=>c.etapas.map(x=>x.etapa)))];
+  const nDelCamino=[...new Set((d.caminos||[]).flatMap(c=>c.etapas.map(x=>x.etapa)))];
+  const opc=(e,campo,nombres,ya)=>nombres.filter(n=>n!==e.etapa&&!ya.has(n)).map(n=>
+    '<option value="'+esc(n)+'"'+(e[campo]===n?" selected":"")+'>'+esc(n)+'</option>').join("");
   const selRel=(marca,e,hermanos)=>{
     const r=REL[marca];
+    const propios=(hermanos||[]).map(h=>h.etapa);
+    const ya=new Set(propios);
+    const otros=r.cadena?nDelCamino:nDelEmpaque;
     return '<select class="in" style="width:150px" data-'+marca+'="'+e.id+'" title="'+r.tit+'">'+
       '<option value="">'+r.vacio+'</option>'+
-      (hermanos||[]).filter(h=>h.etapa!==e.etapa).map(h=>
-        '<option value="'+esc(h.etapa)+'"'+(e[r.campo]===h.etapa?" selected":"")+'>'+esc(h.etapa)+'</option>').join("")+
+      opc(e,r.campo,propios,new Set())+
+      '<optgroup label="'+(r.cadena?"del camino del producto":"de la cadena del empaque")+'">'+
+        opc(e,r.campo,otros,ya)+
+      '</optgroup>'+
+      /* Si lo que está guardado no figura en ninguna de las dos listas, se
+         agrega igual: si no, el desplegable diría "arranca solo" y la relación
+         se perdería al tocar cualquier otra cosa de la fila. */
+      (e[r.campo]&&!ya.has(e[r.campo])&&!otros.includes(e[r.campo])
+        ?'<option value="'+esc(e[r.campo])+'" selected>'+esc(e[r.campo])+' (no existe)</option>':"")+
     '</select>';
   };
   $("#vista").innerHTML=
@@ -1350,7 +1369,10 @@ async function vPlant(){
               (e.depende_de&&e.depende_de.length
                 ?'<div class="rol">después de: '+esc(e.depende_de.join(' · '))+
                  (e.offset_dias?' <span class="nota">(día '+e.offset_dias+' del tramo)</span>':'')+'</div>'
-                :e.offset_dias?'<div class="rol">arranca a los '+e.offset_dias+' días del tramo</div>':"")+
+                /* El desfase suelto solo se dice cuando no hay nada que lo
+                   explique. Si el tema arranca con otro, la línea de abajo ya
+                   trae el día y decirlo dos veces confunde. */
+                :(e.offset_dias&&!e.empieza_con)?'<div class="rol">arranca a los '+e.offset_dias+' días del tramo</div>':"")+
               /* Un tema puede no cerrarse antes que otro: el arte no se da por
                  terminado hasta que la prueba en máquina dice que la etiqueta
                  corre bien. Entonces ocupa más días que los cargados, y eso
