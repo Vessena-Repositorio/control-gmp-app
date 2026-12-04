@@ -100,11 +100,43 @@ function loQueFaltaParaAbrir(p) {
 async function plantillaDe(tipo, origen, cliente) {
     const q = cliente ? cliente.query.bind(cliente) : consultar;
     const { rows } = await q(
-        `SELECT orden, bloque, etapa, dias, aplica, rol, offset_dias, es_empaque, depende_de FROM des_plantillas
+        `SELECT orden, bloque, etapa, dias, aplica, rol, offset_dias, es_empaque, depende_de, opcional
+           FROM des_plantillas
           WHERE tipo = $1 AND origen = $2 AND aplica ORDER BY bloque, orden`,
         [tipo, origen]
     );
     return rows;
+}
+
+/**
+ * Los temas opcionales de cada camino: los que el proyecto decide si lleva.
+ * Equipamiento y moldes no van en todos los desarrollos (Claudia, 03/12/2026).
+ *
+ * Se lee del catalogo y no de una lista en el codigo: marcar otro tema como
+ * opcional es un UPDATE, no un deploy.
+ */
+async function temasOpcionales() {
+    const { rows } = await consultar(
+        `SELECT tipo, origen, etapa FROM des_plantillas
+          WHERE opcional AND aplica ORDER BY tipo, origen, bloque, orden`);
+    const m = {};
+    for (const r of rows) {
+        const k = r.tipo + '|' + r.origen;
+        (m[k] = m[k] || []).push(r.etapa);
+    }
+    return m;
+}
+
+/**
+ * Los temas que este proyecto NO lleva, limpios: solo los que la plantilla
+ * marca como opcionales. Asi nadie saca del plan un tema obligatorio pasando
+ * su nombre por el cuerpo del pedido.
+ */
+function excluidosValidos(lista, etapasPlantilla) {
+    const opcionales = new Set((etapasPlantilla || []).filter((e) => e.opcional).map((e) => e.etapa));
+    return [...new Set((Array.isArray(lista) ? lista : [])
+        .map((x) => texto(x, 200))
+        .filter((x) => x && opcionales.has(x)))];
 }
 
 /** La cadena del material de empaque de una variante. */
@@ -128,8 +160,14 @@ async function cadenaEmpaqueDe(tipo, origen, cliente) {
  * elige: el manufacturador se encarga del empaque.
  */
 async function porPlantilla(p, cliente) {
-    if (!p.tipo || !p.origen) return { dias: null, fecha: null, etapas: [] };
-    const base = await plantillaDe(p.tipo, p.origen, cliente);
+    if (!p.tipo || !p.origen) return { dias: null, fecha: null, etapas: [], excluidos: [] };
+    const todas = await plantillaDe(p.tipo, p.origen, cliente);
+    /* Los temas opcionales que este proyecto no lleva se restan ANTES de
+       calcular: si el molde no va, no tiene que ocupar un renglon del plan ni
+       empujar la fecha. Una dependencia que apunte a un tema sacado se ignora
+       sola -- conDesfaseResuelto no inventa fechas con lo que no existe. */
+    const excluidos = excluidosValidos(p.temas_excluidos, todas);
+    const base = excluidos.length ? todas.filter((e) => !excluidos.includes(e.etapa)) : todas;
     const cadena = (p.origen === 'local')
         ? await cadenaEmpaqueDe(p.empaque_tipo, p.empaque_origen, cliente) : [];
     const etapas = conCadenaDeEmpaque(base, cadena);
@@ -138,6 +176,7 @@ async function porPlantilla(p, cliente) {
         dias,
         fecha: (dias !== null && p.fecha_ingreso) ? sumarDias(p.fecha_ingreso, dias) : null,
         etapas,
+        excluidos,
     };
 }
 
@@ -275,6 +314,11 @@ rutasDesarrollos.get('/sesion', leer, async (req, res, next) => {
                 motivos: MOTIVOS_REPROGRAMACION, tiposDecision: TIPOS_DECISION,
                 plazos: PLAZOS, descuentoMaquila: DESCUENTO_MAQUILA, cadenas: CADENAS,
                 arteMeses: ARTE_MESES,
+                /* Los temas que cada camino pregunta si el proyecto lleva --
+                   hoy el equipamiento y el molde. Sale del catalogo, asi que
+                   marcar otro tema como opcional no necesita tocar la
+                   pantalla. */
+                opcionales: await temasOpcionales(),
                 roles,
             },
         });
@@ -291,6 +335,7 @@ rutasDesarrollos.post('/simular', leer, async (req, res, next) => {
             fecha_ingreso: aFecha(req.body?.fecha_ingreso),
             empaque_tipo: ['simple', 'complejo'].includes(req.body?.empaque_tipo) ? req.body.empaque_tipo : null,
             empaque_origen: ORIGENES.includes(req.body?.empaque_origen) ? req.body.empaque_origen : null,
+            temas_excluidos: req.body?.temas_excluidos,
         };
         const plan = await porPlantilla(p);
         const panel = plazoDe(p);
@@ -332,6 +377,9 @@ rutasDesarrollos.post('/simular', leer, async (req, res, next) => {
             panel_meses: panel ?? null,
             difiere: (plan.dias !== null && panel != null)
                 ? Math.round((plan.dias / 30.44 - panel) * 10) / 10 : null,
+            // Los temas opcionales que quedaron afuera, para decirlo en la
+            // misma caja donde se muestra la fecha.
+            excluidos: plan.excluidos,
         });
     } catch (err) { next(err); }
 });
@@ -408,6 +456,9 @@ rutasDesarrollos.post('/proyectos', cargar, async (req, res, next) => {
             // si el producto viene de afuera, el manufacturador se encarga.
             empaque_tipo: ['simple', 'complejo'].includes(b.empaque_tipo) ? b.empaque_tipo : null,
             empaque_origen: ORIGENES.includes(b.empaque_origen) ? b.empaque_origen : null,
+            // Los temas opcionales que este proyecto no lleva. Se filtran
+            // contra la plantilla, asi que lo que no sea opcional se ignora.
+            temas_excluidos: b.temas_excluidos,
             fecha_ingreso: aFecha(b.fecha_ingreso),
             linea: texto(b.linea, 60),
             precio_posicion: texto(b.precio_posicion, 500),
@@ -433,14 +484,24 @@ rutasDesarrollos.post('/proyectos', cargar, async (req, res, next) => {
         }
         const objetivo = pedida && motivoExcepcion ? pedida : calculada;
 
+        /* Los temas que no lleva se guardan incluso si el proyecto queda en
+           Solicitud: la decision es del dia que se carga, y cuando despues se
+           abra desde la ficha tiene que seguir valiendo. */
+        const excluidos = plan.etapas.length
+            ? plan.excluidos
+            : ((datos.tipo && datos.origen)
+                ? excluidosValidos(datos.temas_excluidos,
+                                   await plantillaDe(datos.tipo, datos.origen))
+                : []);
+
         const creado = await enTransaccion(async (cliente) => {
             const { rows } = await cliente.query(
                 `INSERT INTO des_proyectos
                    (nombre, marca, tipo, origen, maquila, varia_activo, fecha_ingreso,
                     fecha_objetivo, fecha_objetivo_actual, excepcion_motivo, linea, estado,
                     precio_posicion, costo_objetivo, forecast, notas, creado_por, creado_por_id,
-                    empaque_tipo, empaque_origen)
-                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
+                    empaque_tipo, empaque_origen, temas_excluidos)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
                  RETURNING *`,
                 [datos.nombre, datos.marca, datos.tipo, datos.origen, datos.maquila,
                  datos.varia_activo, datos.fecha_ingreso, objetivo,
@@ -448,7 +509,7 @@ rutasDesarrollos.post('/proyectos', cargar, async (req, res, next) => {
                  datos.linea, falta.length ? 'Solicitud' : 'Desarrollo',
                  datos.precio_posicion, datos.costo_objetivo, datos.forecast, datos.notas,
                  quien(req), req.usuario?.id || null,
-                 datos.empaque_tipo, datos.empaque_origen]
+                 datos.empaque_tipo, datos.empaque_origen, excluidos]
             );
             const p = rows[0];
             if (!falta.length) {
@@ -459,9 +520,10 @@ rutasDesarrollos.post('/proyectos', cargar, async (req, res, next) => {
         });
 
         await anotar(req, creado.id, 'alta',
-            falta.length ? 'Queda en Solicitud, falta: ' + falta.join(', ')
-                         : 'Abierto con fecha objetivo ' + objetivo +
-                           ' (' + plan.dias + ' días de plantilla)');
+            (falta.length ? 'Queda en Solicitud, falta: ' + falta.join(', ')
+                          : 'Abierto con fecha objetivo ' + objetivo +
+                            ' (' + plan.dias + ' días de plantilla)') +
+            (excluidos.length ? ' · no lleva: ' + excluidos.join(', ') : ''));
         res.json({ ok: true, proyecto: aPantalla(creado), falta, dias_plantilla: plan.dias });
     } catch (err) { next(err); }
 });
@@ -491,6 +553,8 @@ rutasDesarrollos.put('/proyectos/:id', cargar, async (req, res, next) => {
                 : (['simple', 'complejo'].includes(b.empaque_tipo) ? b.empaque_tipo : null),
             empaque_origen: b.empaque_origen === undefined ? antes.empaque_origen
                 : (ORIGENES.includes(b.empaque_origen) ? b.empaque_origen : null),
+            temas_excluidos: b.temas_excluidos === undefined
+                ? (antes.temas_excluidos || []) : b.temas_excluidos,
             fecha_ingreso: b.fecha_ingreso === undefined ? antes.fecha_ingreso : aFecha(b.fecha_ingreso),
             linea: b.linea === undefined ? antes.linea : texto(b.linea, 60),
             precio_posicion: b.precio_posicion === undefined ? antes.precio_posicion : texto(b.precio_posicion, 500),
@@ -500,6 +564,14 @@ rutasDesarrollos.put('/proyectos/:id', cargar, async (req, res, next) => {
             migracion: b.migracion === undefined ? antes.migracion : booleano(b.migracion),
         };
 
+        /* La lista de temas que no lleva se limpia contra la plantilla ANTES de
+           compararla con la que estaba. Si no, un nombre que no existe o que no
+           es opcional haria creer que la clasificacion cambio, y el proyecto se
+           recalcularia de gusto. */
+        datos.temas_excluidos = excluidosValidos(
+            datos.temas_excluidos,
+            (datos.tipo && datos.origen) ? await plantillaDe(datos.tipo, datos.origen) : []);
+
         // La clasificacion manda sobre el plazo: si cambia, la fecha original
         // deja de ser la que corresponde. Se recalcula solo cuando el proyecto
         // nunca fue reprogramado; si ya se movio a mano, se avisa y no se pisa.
@@ -507,7 +579,11 @@ rutasDesarrollos.put('/proyectos/:id', cargar, async (req, res, next) => {
             datos.maquila !== antes.maquila || datos.fecha_ingreso !== antes.fecha_ingreso ||
             // La variante de empaque es parte de la clasificacion: cambia la
             // cadena mas larga del proyecto y con ella la fecha.
-            datos.empaque_tipo !== antes.empaque_tipo || datos.empaque_origen !== antes.empaque_origen;
+            datos.empaque_tipo !== antes.empaque_tipo || datos.empaque_origen !== antes.empaque_origen ||
+            // Sacar o poner un tema opcional -- el molde, el equipamiento --
+            // cambia el plan y puede cambiar la fecha: es clasificacion.
+            [...(datos.temas_excluidos || [])].sort().join('|') !==
+                [...(antes.temas_excluidos || [])].sort().join('|');
         const { rows: cuantasReprog } = await consultar(
             `SELECT count(*)::int AS n FROM des_reprogramaciones WHERE proyecto_id = $1`, [id]);
         const recalcular = clasificacionCambio && cuantasReprog[0].n === 0 && !antes.excepcion_motivo;
@@ -523,14 +599,14 @@ rutasDesarrollos.put('/proyectos/:id', cargar, async (req, res, next) => {
                     varia_activo = $7, fecha_ingreso = $8, linea = $9,
                     precio_posicion = $10, costo_objetivo = $11, forecast = $12, notas = $13,
                     fecha_objetivo = $14, fecha_objetivo_actual = $15, migracion = $17,
-                    empaque_tipo = $18, empaque_origen = $19,
+                    empaque_tipo = $18, empaque_origen = $19, temas_excluidos = $20,
                     actualizado_en = now(), actualizado_por = $16
                   WHERE id = $1 RETURNING *`,
                 [id, datos.nombre, datos.marca, datos.tipo, datos.origen, datos.maquila,
                  datos.varia_activo, datos.fecha_ingreso, datos.linea, datos.precio_posicion,
                  datos.costo_objetivo, datos.forecast, datos.notas,
                  nuevaObjetivo, nuevaActual, quien(req), datos.migracion,
-                 datos.empaque_tipo, datos.empaque_origen]
+                 datos.empaque_tipo, datos.empaque_origen, datos.temas_excluidos]
             );
             const p = r[0];
             // Si la clasificacion ahora exige entregables que antes no -- un

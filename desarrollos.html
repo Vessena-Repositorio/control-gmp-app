@@ -357,6 +357,12 @@ function formAlta(){
     '</div>'+
     '<label class="chk" style="margin-bottom:12px"><input type="checkbox" id="f-maq"> '+
       'El arte lo proporciona el cliente (maquila) <span class="nota">— se descuentan 2 meses y el hito de arte no aplica</span></label>'+
+    /* Los temas que no van en todos los desarrollos: el equipamiento y el
+       molde (Claudia, 03/12/2026). Si no van, no entran en el plan ni empujan
+       la fecha, en vez de quedar como un renglón marcado "No aplica". */
+    '<div id="opc-bloque" hidden><h3>¿Qué lleva este desarrollo?</h3>'+
+      '<div class="ctx-help">Destildá lo que no corresponda. Lo que saques <b>no entra en el plan</b> '+
+        'ni en el cálculo de la fecha.</div><div id="opc-lista"></div></div>'+
     /* El empaque es otra pregunta que el plazo del producto: un Simple local
        con etiqueta importada compleja puede tardar más que un Estándar local
        con etiqueta simple. Solo aplica al producto terminado local: si el
@@ -393,16 +399,34 @@ function formAlta(){
     '<div class="acc"><button class="btn g" onclick="cerrarModal()">Cancelar</button>'+
       '<button class="btn" id="b-crear">Crear proyecto</button></div>');
 
-  let tipo="";
+  let tipo="",opcClave="";
+  /* Los temas opcionales del camino elegido. Se vuelven a dibujar solo cuando
+     cambia el camino: si se redibujaran en cada recálculo, se le borraría lo
+     que acaba de destildar. */
+  const pintarOpcionales=(t,ori)=>{
+    const clave=(t&&ori)?t+"|"+ori:"";
+    if(clave===opcClave)return;
+    opcClave=clave;
+    const lista=(clave&&CAT.opcionales&&CAT.opcionales[clave])||[];
+    $("#opc-bloque").hidden=!lista.length;
+    $("#opc-lista").innerHTML=lista.map(n=>
+      '<label class="chk"><input type="checkbox" data-opc="'+esc(n)+'" checked> '+esc(n)+'</label>').join("");
+    $("#opc-lista").querySelectorAll("[data-opc]").forEach(c=>{c.onchange=recalc;});
+  };
+  const temasExcluidos=()=>[...document.querySelectorAll("#opc-lista [data-opc]")]
+    .filter(c=>!c.checked).map(c=>c.dataset.opc);
+
   const recalc=async()=>{
     const ori=$("#f-ori").value,ing=$("#f-ing").value,maq=$("#f-maq").checked;
     // La variante de empaque solo se pregunta si el producto es local.
     $("#emp-bloque").hidden=(ori!=="local");
+    pintarOpcionales(tipo,ori);
     if(!tipo||!ori||!ing){$("#calc").className="ctx-help";
       $("#calc").textContent="Elegí tipo, origen y fecha de ingreso y te muestro la fecha que sale del cálculo.";return;}
     try{
       const r=await api("/simular",{method:"POST",body:JSON.stringify({tipo,origen:ori,maquila:maq,fecha_ingreso:ing,
-        empaque_tipo:$("#f-etipo").value||null,empaque_origen:$("#f-eori").value||null})});
+        empaque_tipo:$("#f-etipo").value||null,empaque_origen:$("#f-eori").value||null,
+        temas_excluidos:temasExcluidos()})});
       if(!r.fecha_objetivo){$("#calc").className="ctx-help warn";
         $("#calc").textContent="No hay plantilla cargada para "+tipo+" "+ori+". Cargala en la pantalla Plantillas.";return;}
       $("#calc").className="ctx-help ok";
@@ -428,7 +452,12 @@ function formAlta(){
             ((e.depende_de&&e.depende_de.length)
               ? ' <span class="nota">después de: '+e.depende_de.map(esc).join(" · ")+'</span>':"")
           ).join("<br>")
-        ).join("<br>")+'</div>';
+        ).join("<br>")+'</div>'+
+        /* Lo que quedó afuera, dicho en la misma caja: así no hay que
+           acordarse de lo que se destildó tres campos más arriba. */
+        ((r.excluidos&&r.excluidos.length)
+          ? '<div class="aviso-dato" style="margin-top:6px">No lleva: <b>'+
+            r.excluidos.map(esc).join("</b>, <b>")+'</b>.</div>':"");
       if(!$("#f-fped").value)$("#f-fped").value=r.fecha_objetivo;
     }catch(e){$("#calc").className="ctx-help bad";$("#calc").textContent=e.message;}
   };
@@ -448,6 +477,7 @@ function formAlta(){
       origen:$("#f-ori").value||null,maquila:$("#f-maq").checked,
       varia_activo:$("#f-activo")?$("#f-activo").checked:false,
       empaque_tipo:$("#f-etipo").value||null,empaque_origen:$("#f-eori").value||null,
+      temas_excluidos:temasExcluidos(),
       fecha_ingreso:$("#f-ing").value||null,linea:$("#f-lin2").value||null,
       precio_posicion:$("#f-pre").value,costo_objetivo:$("#f-cos").value,
       forecast:$("#f-for").value,notas:$("#f-not").value,
@@ -590,7 +620,13 @@ async function abrirFicha(id){
       '</div>'+
     '</div>'+
 
-    '<h3>'+(p.por_plantilla?'Plan del proyecto':'Hitos del empaque')+'</h3>'+planHtml+(p.por_plantilla?'':topesHtml)+
+    '<h3>'+(p.por_plantilla?'Plan del proyecto':'Hitos del empaque')+'</h3>'+
+    /* Los temas opcionales que este proyecto no lleva. Se dice acá, arriba del
+       plan, porque si no se ve queda como si faltaran renglones. */
+    ((p.temas_excluidos&&p.temas_excluidos.length)
+      ? '<div class="aviso-dato" style="margin-bottom:8px">Este desarrollo <b>no lleva</b> '+
+        p.temas_excluidos.map(esc).join(", ")+', así que no están en el plan ni en la fecha.</div>':"")+
+    planHtml+(p.por_plantilla?'':topesHtml)+
 
     (p.decisiones.length?'<h3>Decisiones que lo traban</h3>'+p.decisiones.map(x=>
       '<div class="tar"><div style="flex:1">'+esc(x.que)+'<div class="rol">'+esc(x.tipo)+' · tope '+fd(x.fecha_tope)+'</div></div>'+
@@ -1049,6 +1085,10 @@ async function vPlant(){
                  que alguien corrija un número que no se va a usar. */
               (e.es_empaque?' <span class="bg" style="background:var(--vioL);color:var(--vio)" '+
                 'title="Si el proyecto elige variante de empaque, esta etapa la reemplaza la cadena de abajo y estos días no se usan">la manda el empaque</span>':"")+
+              /* Los que cada proyecto decide si lleva: se pregunta al abrirlo
+                 y, si no van, no entran en el plan ni en la fecha. */
+              (e.opcional?' <span class="bg" style="background:var(--wrnL);color:var(--wrn)" '+
+                'title="No va en todos los desarrollos: se pregunta al abrir el proyecto">no siempre aplica</span>':"")+
               /* El desfase es lo que encadena etapas adentro de un mismo
                  tramo: la estabilidad no arranca con el bloque sino cuando
                  terminó la fórmula. */
