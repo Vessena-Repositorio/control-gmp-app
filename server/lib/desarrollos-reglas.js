@@ -465,6 +465,16 @@ export const FASES = ['Apertura', 'Factibilidad', 'Desarrollo',
 
 const siempre = () => true;
 
+/* Un entregable que cubre temas opcionales no se le pide al proyecto que no
+   los lleva. `temas_excluidos` es lo que se destildo al abrirlo (migracion
+   096): si el desarrollo no lleva molde ni equipamiento, el plan ya no los
+   tiene, y pedir el entregable igual dejaria una tarea que nadie puede
+   cerrar. Alcanza con que lleve UNO de los temas que el entregable cubre. */
+const lleva = (p, ...temas) => {
+    const fuera = new Set(p.temas_excluidos || []);
+    return temas.some((t) => !fuera.has(t));
+};
+
 export const CATALOGO_TAREAS = [
     // ── Apertura ────────────────────────────────────────────────────────────
     { clave: 'mail_apertura', fase: 'Apertura',
@@ -525,7 +535,12 @@ export const CATALOGO_TAREAS = [
       r: ['aseguramiento'], a: [], aplica: siempre },
     { clave: 'molde', fase: 'Desarrollo',
       titulo: 'Molde, matriz y equipamiento',
-      r: ['ingenieria'], a: [], aplica: (p) => p.tipo === 'Complejo' },
+      r: ['ingenieria'], a: [],
+      // Se saltea si el proyecto dijo que no lleva ninguno de los dos. El de
+      // Factibilidad -- 'Necesidad de molde, matriz o equipamiento' -- sigue
+      // pidiendose siempre: ahi es donde ingenieria confirma que no hace falta.
+      aplica: (p) => p.tipo === 'Complejo'
+          && lleva(p, 'Moldes y matricería', 'Equipamiento') },
     { clave: 'clise', fase: 'Desarrollo',
       titulo: 'Clisé comprado y etiquetas enviadas a imprimir',
       r: ['compras'], a: ['calidad'],
