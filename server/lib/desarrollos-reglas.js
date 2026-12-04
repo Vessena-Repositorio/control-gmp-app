@@ -54,6 +54,14 @@
  * cuando aquel termina. La cotizacion de materias primas se pide junto con el
  * desarrollo de la formula, no despues (Claudia, 04/12/2026).
  *
+ * `pronto_para` es distinta de las otras tres: NO mueve ninguna fecha. Es un
+ * compromiso -- "el molde tiene que estar pronto para cuando se hagan las
+ * pruebas en maquina" (Claudia, 04/12/2026) -- y lo que hace es CONTROLARLO.
+ * El tema arranca con su tramo y dura sus dias; de ahi sale una holgura contra
+ * el arranque del otro, y si es negativa el plan lo dice en vez de acomodar
+ * las fechas por su cuenta. Adelantar el molde a mano, o estirar la fecha
+ * hasta que entre, serian las dos formas de tapar el problema.
+ *
  * Y `termina_con` es la otra mitad: no cuando EMPIEZA un tema sino cuando se
  * da por CERRADO. El diseño del arte arranca el dia uno de la cadena, al mismo
  * tiempo que el tipo de material, pero no se cierra hasta que la prueba en
@@ -119,9 +127,19 @@ export function conDesfaseResuelto(lista) {
            la pantalla mostrara el estirado nadie entenderia por que al
            guardar 60 vuelve 75. */
         const fin = finDe(e, new Set());
+        /* La holgura del compromiso: cuantos dias sobran entre que este tema
+           cierra y que arranca el que tiene que esperarlo. Negativa = no llega.
+           Null = no hay compromiso, o el tema del compromiso no esta en este
+           bloque (pasa en la pantalla Plantillas, que mira el camino sin la
+           cadena del empaque: ahi se muestra el compromiso sin veredicto). */
+        const meta = e.pronto_para ? porNombre.get(e.pronto_para) : null;
+        const holgura = (meta && meta !== e) ? inicioDe(meta, new Set()) - fin : null;
         return { ...e, offset_dias: offset,
                  dias_propios: Number(e.dias) || 0,
-                 dias: Math.max(0, fin - offset) };
+                 dias: Math.max(0, fin - offset),
+                 pronto_para: e.pronto_para || null,
+                 holgura_dias: holgura,
+                 a_tiempo: holgura === null ? null : holgura >= 0 };
     });
 }
 
@@ -207,6 +225,7 @@ export function conCadenaDeEmpaque(etapasProducto, cadenaEmpaque) {
         // El arte no se cierra antes que las pruebas en maquina (101).
         termina_con: e.termina_con || null,
         empieza_con: e.empieza_con || null,
+        pronto_para: e.pronto_para || null,
         aplica: true,
         deEmpaque: true,
         // Toda la cadena es del carril del empaque (migración 099).
@@ -260,6 +279,12 @@ export function etapasConFecha(ingreso, etapas) {
                 dias_propios: e.dias_propios === undefined ? dias : e.dias_propios,
                 termina_con: e.termina_con || null,
                 empieza_con: e.empieza_con || null,
+                // El compromiso y si se cumple. No mueve fechas: las informa.
+                pronto_para: e.pronto_para || null,
+                holgura_dias: e.holgura_dias === undefined ? null : e.holgura_dias,
+                a_tiempo: e.a_tiempo === undefined ? null : e.a_tiempo,
+                fecha_limite: (e.holgura_dias === undefined || e.holgura_dias === null)
+                    ? null : sumarDias(ingreso, b.desde + offset + dias + e.holgura_dias),
                 // De qué trabajo es el tema. Solo agrupa; no entra en el
                 // cálculo (migración 099).
                 carril: e.carril || 'Común',

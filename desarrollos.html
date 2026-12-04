@@ -217,6 +217,44 @@ const rolTitulo=c=>{const r=(CAT.roles||[]).find(x=>x.clave===c);return r?(r.per
 const rolCorto=c=>{const r=(CAT.roles||[]).find(x=>x.clave===c);return r?(r.persona||r.titulo):c;};
 const listaRoles=cs=>(cs||[]).map(rolCorto).join(", ");
 
+/* La holgura de un compromiso «pronto para», dicha en palabras.
+   `holgura_dias` null = no se puede saber: el tema con el que hay que llegar no
+   está en el mismo tramo. Pasa en la pantalla Plantillas, que mira el camino
+   del producto sin la cadena del empaque, y en un proyecto que no eligió
+   variante de empaque. Ahí no se inventa un veredicto: se dice que no se sabe. */
+/* Los compromisos «pronto para» que NO se cumplen, en una sola caja arriba del
+   plan. Va aparte y no en el renglón de cada tema porque es lo que hay que ver
+   sin buscar: un molde que no llega a las pruebas no se arregla moviendo el
+   molde, se arregla decidiendo algo. */
+function avisoCompromisos(etapas){
+  /* Un tema que no aplica o que ya está hecho no avisa: en el primer caso no
+     hay nada que llegue tarde, y en el segundo la fecha ya es historia. En la
+     vista previa del alta no hay estado todavía, así que entran todos. */
+  const mal=(etapas||[]).filter(e=>e.pronto_para&&e.a_tiempo===false
+    &&e.estado!=="no_aplica"&&e.estado!=="hecha");
+  if(!mal.length)return "";
+  return '<div class="ctx-help warn"><b>'+mal.length+' tema'+(mal.length===1?"":"s")+
+    ' no llega'+(mal.length===1?"":"n")+' a tiempo.</b> '+
+    'No es la fecha del proyecto la que está mal: es que algo tiene que estar pronto antes de que arranque otra cosa, y con estos plazos no da.<br>'+
+    mal.map(e=>'· <b>'+esc(e.etapa)+'</b> cierra el '+fd(e.fecha_fin||e.hasta)+
+      ' y <b>'+esc(e.pronto_para)+'</b> arranca el '+fd(e.fecha_limite)+
+      ': <b>'+(-e.holgura_dias)+' días tarde</b>.').join("<br>")+
+    '</div>';
+}
+
+function holgura(e){
+  if(e.pronto_para==null)return "";
+  if(e.holgura_dias==null)
+    return ' <span class="nota" title="Ese tema no está en este tramo, así que no hay con qué comparar">(sin controlar)</span>';
+  if(e.holgura_dias<0)
+    return ' <span class="bg" style="background:var(--redL);color:var(--red)" '+
+      'title="Cierra después de que arranca el otro: no llega">llega '+(-e.holgura_dias)+' d tarde</span>';
+  if(e.holgura_dias===0)
+    return ' <span class="bg" style="background:var(--wrnL);color:var(--wrn)" '+
+      'title="Cierra el mismo día que arranca el otro: llega, pero sin ningún margen">justo, sin margen</span>';
+  return ' <span class="nota">'+e.holgura_dias+' d de margen</span>';
+}
+
 /* El tipo y el origen juntos, que es lo que define el plazo. */
 function chipClasif(p){
   if(!p.tipo)return '<span class="bg" style="background:var(--brdL);color:var(--txS)">sin clasificar</span>';
@@ -488,6 +526,7 @@ function formAlta(){
           etapa:e.etapa,bloque:b.bloque,dias:e.dias,carril:e.carril,
           desde:e.fecha_inicio,hasta:e.fecha,
         })))),null)+'</div>'+
+        avisoCompromisos([].concat(...r.bloques.map(b=>b.etapas)))+
         '<div class="aviso-dato" style="color:inherit;margin-top:6px">'+
         /* Un renglón por tema, con su fecha. Comparten el arranque del tramo,
            no el final: cada uno dura lo suyo. */
@@ -500,7 +539,9 @@ function formAlta(){
           b.etapas.map(e=>'<b>'+fd(e.fecha)+'</b> — '+esc(e.etapa)+' <i>('+e.dias+' d'+
             (e.desfase?', arranca el '+fd(e.fecha_inicio):"")+')</i>'+
             ((e.depende_de&&e.depende_de.length)
-              ? ' <span class="nota">después de: '+e.depende_de.map(esc).join(" · ")+'</span>':"")
+              ? ' <span class="nota">después de: '+e.depende_de.map(esc).join(" · ")+'</span>':"")+
+            (e.empieza_con?' <span class="nota">arranca con: '+esc(e.empieza_con)+'</span>':"")+
+            (e.pronto_para?' <span class="nota">pronto para '+esc(e.pronto_para)+'</span>'+holgura(e):"")
           ).join("<br>")
         ).join("<br>")+'</div>'+
         /* Lo que quedó afuera, dicho en la misma caja: así no hay que
@@ -849,6 +890,7 @@ async function abrirFicha(id){
     /* El mismo plan dos veces, a propósito: el Gantt para ver el calendario y
        qué corre junto, y abajo los renglones, que son los que se marcan y
        dicen el detalle. */
+    avisoCompromisos(etapas)+
     ganttHtml+
     planHtml+(p.por_plantilla?'':topesHtml)+
 
@@ -1287,13 +1329,16 @@ async function vPlant(){
      notaría. */
   const CIERRA="Este tema no se cierra antes que el elegido. Lo estira; nunca lo acorta.";
   const ARRANCA="Este tema arranca el mismo día que el elegido, no cuando aquel termina.";
+  const PRONTO="Este tema tiene que estar cerrado para cuando el elegido arranque. No mueve ninguna fecha: de acá sale la holgura, y el aviso cuando no llega.";
   /* `cadena` dice de qué tabla es la fila, y con eso qué nombres se le ofrecen
      del otro lado. Va explícito: las marcas "emp" y "eemp" empiezan igual. */
   const REL={
     term: {campo:"termina_con", vacio:"— cierra solo —",  tit:CIERRA,  cadena:false},
     emp:  {campo:"empieza_con", vacio:"— arranca solo —", tit:ARRANCA, cadena:false},
+    pron: {campo:"pronto_para", vacio:"— sin plazo —",    tit:PRONTO,  cadena:false},
     eterm:{campo:"termina_con", vacio:"— cierra solo —",  tit:CIERRA,  cadena:true},
-    eemp: {campo:"empieza_con", vacio:"— arranca solo —", tit:ARRANCA, cadena:true}};
+    eemp: {campo:"empieza_con", vacio:"— arranca solo —", tit:ARRANCA, cadena:true},
+    epron:{campo:"pronto_para", vacio:"— sin plazo —",    tit:PRONTO,  cadena:true}};
   /* Los nombres de la otra tabla, que el motor también puede resolver: la
      cadena del empaque entra al tramo del camino cuando el proyecto elige
      variante, así que un tema del camino puede arrancar con uno de la cadena
@@ -1383,6 +1428,11 @@ async function vPlant(){
                 ?'<div class="rol">no cierra antes que: '+esc(e.termina_con)+
                  (e.dias_propios!==undefined&&e.dias>e.dias_propios
                    ?' <span class="nota">('+e.dias_propios+' d cargados, ocupa '+e.dias+')</span>':'')+'</div>':"")+
+              /* El compromiso: no mueve la fecha, la controla. La holgura solo
+                 se puede calcular si el otro tema está en el mismo tramo; en
+                 esta pantalla el camino se mira sin la cadena del empaque, así
+                 que muchas veces el compromiso se muestra sin veredicto. */
+              (e.pronto_para?'<div class="rol">pronto para: '+esc(e.pronto_para)+holgura(e)+'</div>':"")+
             '</div>'+
             (esAdmin()
               /* Los días que se editan son los CARGADOS. Si el tema se estira
@@ -1398,7 +1448,7 @@ async function vPlant(){
                   (CAT.carriles||["Fórmula","Arte y empaque","Común"]).map(c=>
                     '<option value="'+esc(c)+'"'+((e.carril||"Común")===c?" selected":"")+'>'+esc(c)+'</option>').join("")+
                 '</select>'+
-                selRel("term",e,c.etapas)+selRel("emp",e,c.etapas)
+                selRel("term",e,c.etapas)+selRel("emp",e,c.etapas)+selRel("pron",e,c.etapas)
               : '<span class="nota">'+e.dias+' d · tramo '+e.bloque+' · '+esc(e.carril||"Común")+'</span>')+
             '</div>').join("")+
           '</div>').join("")+
@@ -1424,12 +1474,13 @@ async function vPlant(){
                ' <span class="nota">(día '+(e.offset_dias||0)+' de la cadena)</span></div>'
               :'<div class="rol">arranca con la cadena</div>')+
             (e.empieza_con?'<div class="rol">arranca con: '+esc(e.empieza_con)+'</div>':"")+
+            (e.pronto_para?'<div class="rol">pronto para: '+esc(e.pronto_para)+holgura(e)+'</div>':"")+
             (e.termina_con
               ?'<div class="rol">no cierra antes que: '+esc(e.termina_con)+
                (e.dias_ocupa>e.dias?' <span class="nota">('+e.dias+' d cargados, ocupa '+e.dias_ocupa+')</span>':'')+'</div>':"")+
           '</div>'+
           (esAdmin()?'<input class="in" type="number" min="0" style="width:80px" value="'+e.dias+'" data-edias="'+e.id+'">'+
-                     selRel("eterm",e,c.etapas)+selRel("eemp",e,c.etapas)
+                     selRel("eterm",e,c.etapas)+selRel("eemp",e,c.etapas)+selRel("epron",e,c.etapas)
                     :'<span class="nota">'+e.dias+' d'+(e.dias_ocupa>e.dias?' · ocupa '+e.dias_ocupa:'')+'</span>')+
           '</div>').join("")+
       '</div>').join("")+
@@ -1452,6 +1503,8 @@ async function vPlant(){
   document.querySelectorAll("[data-emp]").forEach(i=>i.onchange=()=>guardar("/plantillas/",i.dataset.emp,"empieza_con",i.value));
   document.querySelectorAll("[data-eterm]").forEach(i=>i.onchange=()=>guardar("/plantillas-empaque/",i.dataset.eterm,"termina_con",i.value));
   document.querySelectorAll("[data-eemp]").forEach(i=>i.onchange=()=>guardar("/plantillas-empaque/",i.dataset.eemp,"empieza_con",i.value));
+  document.querySelectorAll("[data-pron]").forEach(i=>i.onchange=()=>guardar("/plantillas/",i.dataset.pron,"pronto_para",i.value));
+  document.querySelectorAll("[data-epron]").forEach(i=>i.onchange=()=>guardar("/plantillas-empaque/",i.dataset.epron,"pronto_para",i.value));
 }
 
 /* ───────── Roles ───────── */

@@ -100,7 +100,7 @@ function loQueFaltaParaAbrir(p) {
 async function plantillaDe(tipo, origen, cliente) {
     const q = cliente ? cliente.query.bind(cliente) : consultar;
     const { rows } = await q(
-        `SELECT orden, bloque, etapa, dias, aplica, rol, offset_dias, es_empaque, depende_de, opcional, carril, termina_con, empieza_con
+        `SELECT orden, bloque, etapa, dias, aplica, rol, offset_dias, es_empaque, depende_de, opcional, carril, termina_con, empieza_con, pronto_para
            FROM des_plantillas
           WHERE tipo = $1 AND origen = $2 AND aplica ORDER BY bloque, orden`,
         [tipo, origen]
@@ -144,7 +144,7 @@ async function cadenaEmpaqueDe(tipo, origen, cliente) {
     if (!tipo || !origen) return [];
     const q = cliente ? cliente.query.bind(cliente) : consultar;
     const { rows } = await q(
-        `SELECT orden, etapa, dias, aplica, depende_de, carril, termina_con, empieza_con FROM des_plantillas_empaque
+        `SELECT orden, etapa, dias, aplica, depende_de, carril, termina_con, empieza_con, pronto_para FROM des_plantillas_empaque
           WHERE tipo = $1 AND origen = $2 AND aplica ORDER BY orden`,
         [tipo, origen]
     );
@@ -228,11 +228,14 @@ async function crearEtapas(cliente, proyecto, etapasPlantilla) {
     const conFecha = etapasConFecha(proyecto.fecha_ingreso, etapasPlantilla);
     for (const e of conFecha) {
         await cliente.query(
-            `INSERT INTO des_proyecto_etapas (proyecto_id, orden, bloque, etapa, dias, fecha_inicio, fecha_fin, offset_dias, carril)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+            `INSERT INTO des_proyecto_etapas (proyecto_id, orden, bloque, etapa, dias, fecha_inicio, fecha_fin, offset_dias, carril, pronto_para)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
              ON CONFLICT (proyecto_id, orden) DO NOTHING`,
+            /* El compromiso se guarda con la etapa (106). La holgura NO: sale
+               de las dos fechas guardadas cada vez que se lee, asi que si
+               alguien corre una etapa a mano el aviso se entera. */
             [proyecto.id, e.orden, e.bloque, e.etapa, e.dias, e.fecha_inicio, e.fecha_fin,
-             e.offset_dias || 0, e.carril || 'Común']
+             e.offset_dias || 0, e.carril || 'Común', e.pronto_para || null]
         );
     }
     return conFecha.length;
@@ -278,10 +281,30 @@ async function contexto(ids) {
         }
         return m;
     };
-    const etapas = agrupar(e.rows.map((x) => ({ ...x,
+    const etapasPlanas = e.rows.map((x) => ({ ...x,
         fecha_inicio: comoDia(x.fecha_inicio) || null,
         fecha_fin: comoDia(x.fecha_fin) || null,
-        fecha_hecha: comoDia(x.fecha_hecha) || null })));
+        fecha_hecha: comoDia(x.fecha_hecha) || null }));
+    /* La holgura de los compromisos «pronto para» (106), calculada con las
+       fechas que tiene GUARDADAS este proyecto y no con la plantilla: el plan
+       de un proyecto abierto es su compromiso, y si alguien corrio una etapa el
+       aviso tiene que salir de lo que quedo, no de lo que decia la plantilla.
+       Null cuando el otro tema no esta en el plan -- un proyecto sin variante
+       de empaque no tiene pruebas en maquina con que comparar -- y ahi no se
+       inventa un veredicto. */
+    const porProyectoYNombre = new Map();
+    for (const x of etapasPlanas) porProyectoYNombre.set(x.proyecto_id + '|' + x.etapa, x);
+    const etapas = agrupar(etapasPlanas.map((x) => {
+        const meta = x.pronto_para
+            ? porProyectoYNombre.get(x.proyecto_id + '|' + x.pronto_para) : null;
+        const holgura = (meta && meta !== x && x.fecha_fin && meta.fecha_inicio)
+            ? Math.round((Date.parse(meta.fecha_inicio + 'T00:00:00Z')
+                        - Date.parse(x.fecha_fin + 'T00:00:00Z')) / 86400000)
+            : null;
+        return { ...x, holgura_dias: holgura,
+                 a_tiempo: holgura === null ? null : holgura >= 0,
+                 fecha_limite: meta ? meta.fecha_inicio : null };
+    }));
     return { tareas: agrupar(t.rows), decisiones: agrupar(d.rows),
              componentes: agrupar(c.rows), etapas };
 }
@@ -413,6 +436,11 @@ rutasDesarrollos.post('/simular', leer, async (req, res, next) => {
                         // vista previa diga por qué un tema cae donde cae.
                         termina_con: e.termina_con || null,
                         empieza_con: e.empieza_con || null,
+                        // El compromiso y si se cumple (106).
+                        pronto_para: e.pronto_para || null,
+                        holgura_dias: f.holgura_dias ?? null,
+                        a_tiempo: f.a_tiempo ?? null,
+                        fecha_limite: f.fecha_limite || null,
                         desfase: Number(e.offset_dias) || 0,
                         fecha_inicio: f.fecha_inicio || null,
                         // `fecha` es el fin del tema: lo que se muestra como su
@@ -973,16 +1001,19 @@ rutasDesarrollos.put('/plantillas-empaque/:id', administrar, async (req, res, ne
         const dias = b.dias === undefined ? null : Math.max(0, Math.round(Number(b.dias) || 0));
         const termina = await temaHermano(b, id, 'des_plantillas_empaque', 'termina_con');
         const empieza = await temaHermano(b, id, 'des_plantillas_empaque', 'empieza_con');
+        const pronto = await temaHermano(b, id, 'des_plantillas_empaque', 'pronto_para');
         const { rows } = await consultar(
             `UPDATE des_plantillas_empaque SET
                 etapa = COALESCE($2, etapa), dias = COALESCE($3, dias),
                 aplica = COALESCE($4, aplica),
                 termina_con = CASE WHEN $6 THEN $7 ELSE termina_con END,
                 empieza_con = CASE WHEN $8 THEN $9 ELSE empieza_con END,
+                pronto_para = CASE WHEN $10 THEN $11 ELSE pronto_para END,
                 actualizado_en = now(), actualizado_por = $5
               WHERE id = $1 RETURNING *`,
             [id, texto(b.etapa, 200), dias, b.aplica === undefined ? null : !!b.aplica, quien(req),
-             b.termina_con !== undefined, termina, b.empieza_con !== undefined, empieza]
+             b.termina_con !== undefined, termina, b.empieza_con !== undefined, empieza,
+             b.pronto_para !== undefined, pronto]
         );
         if (!rows.length) throw fallo(404, 'No existe esa etapa de empaque.');
         await anotar(req, null, 'plantilla de empaque',
@@ -1008,6 +1039,7 @@ rutasDesarrollos.put('/plantillas/:id', administrar, async (req, res, next) => {
             throw fallo(400, 'Carril desconocido. Son: ' + CARRILES.join(', ') + '.');
         const termina = await temaHermano(b, id, 'des_plantillas', 'termina_con');
         const empieza = await temaHermano(b, id, 'des_plantillas', 'empieza_con');
+        const pronto = await temaHermano(b, id, 'des_plantillas', 'pronto_para');
         const { rows } = await consultar(
             `UPDATE des_plantillas SET
                 etapa = COALESCE($2, etapa),
@@ -1018,11 +1050,13 @@ rutasDesarrollos.put('/plantillas/:id', administrar, async (req, res, next) => {
                 carril = COALESCE($8, carril),
                 termina_con = CASE WHEN $9 THEN $10 ELSE termina_con END,
                 empieza_con = CASE WHEN $11 THEN $12 ELSE empieza_con END,
+                pronto_para = CASE WHEN $13 THEN $14 ELSE pronto_para END,
                 actualizado_en = now(), actualizado_por = $6
               WHERE id = $1 RETURNING *`,
             [id, texto(b.etapa, 200), dias, bloque,
              b.aplica === undefined ? null : !!b.aplica, quien(req), off, carril,
-             b.termina_con !== undefined, termina, b.empieza_con !== undefined, empieza]
+             b.termina_con !== undefined, termina, b.empieza_con !== undefined, empieza,
+             b.pronto_para !== undefined, pronto]
         );
         if (!rows.length) throw fallo(404, 'No existe esa etapa de plantilla.');
         await anotar(req, null, 'plantilla',
