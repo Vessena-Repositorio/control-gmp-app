@@ -159,6 +159,8 @@ export function conCadenaDeEmpaque(etapasProducto, cadenaEmpaque) {
         depende_de: e.depende_de || [],
         aplica: true,
         deEmpaque: true,
+        // Toda la cadena es del carril del empaque (migración 099).
+        carril: e.carril || 'Arte y empaque',
     }));
 
     /* Se renumera al final: `orden` es entero en la base y los decimales
@@ -203,6 +205,9 @@ export function etapasConFecha(ingreso, etapas) {
             return {
                 orden: e.orden, bloque: e.bloque, etapa: e.etapa, dias,
                 offset_dias: offset,
+                // De qué trabajo es el tema. Solo agrupa; no entra en el
+                // cálculo (migración 099).
+                carril: e.carril || 'Común',
                 fecha_inicio: sumarDias(ingreso, b.desde + offset),
                 fecha_fin: sumarDias(ingreso, b.desde + offset + dias),
             };
@@ -462,6 +467,17 @@ export const TIPOS_DECISION = [
 // historia de todos los proyectos.
 export const FASES = ['Apertura', 'Factibilidad', 'Desarrollo',
                       'Orden de compra', 'Validación', 'Liberación y lanzamiento'];
+
+/* Los carriles: de qué trabajo es cada tema del plan (Claudia, 04/12/2026:
+   "todo lo que es formula es formula... todo lo que es arte es dimensional,
+   diseño, pruebas de material de empaque").
+
+   Agrupan, no calculan: las fechas siguen saliendo de los tramos y las
+   dependencias. Son tres y cerrados a propósito -- con nombre libre, una falta
+   de ortografía parte un carril en dos y nadie se entera. Cuál le toca a cada
+   tema es dato (des_plantillas.carril, migración 099) y se corrige desde la
+   pantalla Plantillas. */
+export const CARRILES = ['Fórmula', 'Arte y empaque', 'Común'];
 
 const siempre = () => true;
 

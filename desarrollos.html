@@ -485,7 +485,7 @@ function formAlta(){
            existe, así que nada puede estar vencido. */
         '<div style="margin-top:8px">'+
         gantt([].concat(...r.bloques.map(b=>b.etapas.map(e=>({
-          etapa:e.etapa,bloque:b.bloque,dias:e.dias,
+          etapa:e.etapa,bloque:b.bloque,dias:e.dias,carril:e.carril,
           desde:e.fecha_inicio,hasta:e.fecha,
         })))),null)+'</div>'+
         '<div class="aviso-dato" style="color:inherit;margin-top:6px">'+
@@ -602,11 +602,37 @@ function gantt(filas,hoy){
   const marcaHoy=(hoyMs!==null&&hoyMs>=ini&&hoyMs<=fin)
     ? '<div class="ghoy" style="left:'+pc(hoyMs).toFixed(3)+'%"><i>hoy</i></div>':"";
 
-  /* Un renglón por tema, agrupados por tramo. El orden de adentro es por fecha
-     de arranque, que es lo que hace legible el encadenado. */
-  const porTramo={};
-  f.forEach(x=>{(porTramo[x.bloque]=porTramo[x.bloque]||[]).push(x);});
-  const tramos=Object.keys(porTramo).map(Number).sort((a,b)=>a-b);
+  /* Un renglón por tema, agrupados por CARRIL: la fórmula por un lado, el arte
+     y el empaque por otro (Claudia, 04/12/2026: "está como entreverado").
+
+     Antes se agrupaba por tramo, que es una cosa del cálculo -- "esto corre
+     junto con aquello" -- y no del proceso: en el tramo 1 de un Complejo
+     conviven trece temas de dos trabajos distintos, ordenados por fecha, así
+     que la fórmula y el arte quedaban intercalados renglón por renglón.
+
+     Si todos los temas están en el mismo carril -- un proyecto viejo, de antes
+     de que existiera la etiqueta -- se vuelve a agrupar por tramo: un único
+     grupo con todo adentro no agrupa nada. */
+  const ORDEN_CARRIL=["Fórmula","Arte y empaque","Común"];
+  const carrilDe=(x)=>x.carril||"Común";
+  const distintos=[...new Set(f.map(carrilDe))];
+  const porCarril=distintos.length>1;
+
+  const grupos=[];
+  if(porCarril){
+    const m={};
+    f.forEach(x=>{(m[carrilDe(x)]=m[carrilDe(x)]||[]).push(x);});
+    const nombres=Object.keys(m).sort((a,b)=>{
+      const ia=ORDEN_CARRIL.indexOf(a),ib=ORDEN_CARRIL.indexOf(b);
+      return (ia<0?99:ia)-(ib<0?99:ib)||a.localeCompare(b,"es");
+    });
+    nombres.forEach(n=>grupos.push({titulo:n,lista:m[n]}));
+  }else{
+    const m={};
+    f.forEach(x=>{(m[x.bloque]=m[x.bloque]||[]).push(x);});
+    Object.keys(m).map(Number).sort((a,b)=>a-b)
+      .forEach(b=>grupos.push({titulo:"Tramo "+b,lista:m[b]}));
+  }
 
   const clase=(x)=>{
     if(x.estado==="no_aplica")return "na";
@@ -617,12 +643,12 @@ function gantt(filas,hoy){
     return "";
   };
 
-  const cuerpo=tramos.map(b=>{
-    const lista=porTramo[b].slice().sort((p,q)=>aDia(p.desde)-aDia(q.desde)||(p.orden||0)-(q.orden||0));
+  const cuerpo=grupos.map(g=>{
+    const lista=g.lista.slice().sort((p,q)=>aDia(p.desde)-aDia(q.desde)||(p.orden||0)-(q.orden||0));
     const desde=Math.min(...lista.map(x=>aDia(x.desde)));
     const hasta=Math.max(...lista.map(x=>aDia(x.hasta)));
-    const cab=tramos.length>1
-      ? '<div class="gtramo">Tramo '+b+' · '+fd(deDia(desde))+' a '+fd(deDia(hasta))+
+    const cab=grupos.length>1
+      ? '<div class="gtramo">'+esc(g.titulo)+' · '+fd(deDia(desde))+' a '+fd(deDia(hasta))+
         (lista.length>1?' · '+lista.length+' temas':"")+'</div>':"";
     return cab+lista.map(x=>{
       const a=aDia(x.desde),z=aDia(x.hasta);
@@ -681,7 +707,7 @@ async function abrirFicha(id){
      viejos tienen hitos sueltos sin fecha de arranque, y una barra sin arranque
      no es una barra. */
   const ganttHtml=p.por_plantilla?gantt(etapas.map(e=>({
-    etapa:e.etapa,bloque:e.bloque,orden:e.orden,dias:e.dias,
+    etapa:e.etapa,bloque:e.bloque,orden:e.orden,dias:e.dias,carril:e.carril,
     desde:e.fecha_inicio,hasta:e.fecha_fin,estado:e.estado,
   })),hoy):"";
 
@@ -705,8 +731,10 @@ async function abrirFicha(id){
      de adentro corren juntas: se dibujan agrupadas, con la fecha una sola vez
      y el estado por etapa. Es la diferencia con la cadena vieja, donde cada
      eslabón era una fila suelta. */
-  const planHtml=(p.por_plantilla&&p.hitos.length)
-    ? p.hitos.map(h=>{
+  /* La lista va agrupada por carril, igual que el Gantt: si el gráfico separa
+     la fórmula del arte y la lista de abajo los vuelve a mezclar, se pierde el
+     hilo entre uno y otro. */
+  const unHito=(h)=>{
         const dias=h.fecha?Math.round((Date.parse(h.fecha+"T00:00:00Z")-Date.parse(hoy+"T00:00:00Z"))/86400000):null;
         const cls=h.cumplido?"ok":(dias!==null&&dias<0?"venc":(dias!==null&&dias<=(h.ventana||30)?"cerca":""));
         const e=(etapas.find(x=>x.id===h.etapa_id))||{};
@@ -728,7 +756,23 @@ async function abrirFicha(id){
               {pendiente:"Pendiente",hecha:"Hecha",no_aplica:"No aplica"}[x]+'</option>').join("")+'</select>'
             :'<span class="nota">'+({pendiente:"Pendiente",hecha:"Hecha",no_aplica:"No aplica"}[h.estado]||"")+'</span>')+
         '</div>';
-      }).join("")
+  };
+
+  const planHtml=(p.por_plantilla&&p.hitos.length)
+    ? (()=>{
+        const ORDEN_CARRIL=["Fórmula","Arte y empaque","Común"];
+        const carrilDe=(h)=>((etapas.find(x=>x.id===h.etapa_id)||{}).carril)||"Común";
+        const m={};
+        p.hitos.forEach(h=>{(m[carrilDe(h)]=m[carrilDe(h)]||[]).push(h);});
+        const nombres=Object.keys(m).sort((a,b)=>{
+          const ia=ORDEN_CARRIL.indexOf(a),ib=ORDEN_CARRIL.indexOf(b);
+          return (ia<0?99:ia)-(ib<0?99:ib)||a.localeCompare(b,"es");
+        });
+        // Un solo carril no agrupa nada: es la lista de siempre.
+        if(nombres.length<2)return p.hitos.map(unHito).join("");
+        return nombres.map(n=>
+          '<div class="fase"><b>'+esc(n)+'</b></div>'+m[n].map(unHito).join("")).join("");
+      })()
     : hitosHtml;
 
   /* Los dos topes que el proyecto fija por su cuenta. La cadena dice cuándo
@@ -1240,6 +1284,8 @@ async function vPlant(){
     '<h1 class="pag">Plantillas: los tiempos de cada camino</h1>'+
     '<p class="pag-sub">Las etapas del <b>mismo bloque corren en paralelo</b>; los bloques van uno detrás de otro. '+
       'La duración del proyecto es la suma, bloque por bloque, de la etapa más larga. De acá sale la fecha objetivo.<br>'+
+      'El <b>carril</b> dice de qué trabajo es cada tema —la fórmula, el arte y el empaque, o lo común— y sirve para leer el plan '+
+      'agrupado. <b>No entra en el cálculo</b>: cambiarlo no mueve ninguna fecha.<br>'+
       'Editar un tiempo <b>no mueve la fecha de los proyectos ya abiertos</b>: cada uno se llevó su copia el día de la apertura, '+
       'y su fecha es un compromiso, no un cálculo que se rehace.</p>'+
     (lejos.length?'<div class="ctx-help warn"><b>'+lejos.length+' camino'+(lejos.length===1?"":"s")+
@@ -1283,8 +1329,14 @@ async function vPlant(){
             (esAdmin()
               ? '<input class="in" type="number" min="0" style="width:72px" value="'+e.dias+'" data-dias="'+e.id+'" title="Días que dura">'+
                 '<input class="in" type="number" min="0" style="width:60px" value="'+e.bloque+'" data-bloq="'+e.id+'" title="Tramo (las del mismo tramo corren en paralelo)">'+
-                '<input class="in" type="number" min="0" style="width:72px" value="'+(e.offset_dias||0)+'" data-off="'+e.id+'" title="Arranca a los N días del tramo. 0 = con el tramo. Es lo que encadena una etapa detrás de otra.">'
-              : '<span class="nota">'+e.dias+' d · tramo '+e.bloque+'</span>')+
+                '<input class="in" type="number" min="0" style="width:72px" value="'+(e.offset_dias||0)+'" data-off="'+e.id+'" title="Arranca a los N días del tramo. 0 = con el tramo. Es lo que encadena una etapa detrás de otra.">'+
+                /* El carril solo agrupa: cambiarlo no mueve ninguna fecha, por
+                   eso va acá y no entre los números. */
+                '<select class="in" style="width:130px" data-carr="'+e.id+'" title="De qué trabajo es el tema. Solo agrupa el plan; no cambia ninguna fecha.">'+
+                  (CAT.carriles||["Fórmula","Arte y empaque","Común"]).map(c=>
+                    '<option value="'+esc(c)+'"'+((e.carril||"Común")===c?" selected":"")+'>'+esc(c)+'</option>').join("")+
+                '</select>'
+              : '<span class="nota">'+e.dias+' d · tramo '+e.bloque+' · '+esc(e.carril||"Común")+'</span>')+
             '</div>').join("")+
           '</div>').join("")+
       '</div>').join("")+
@@ -1322,6 +1374,7 @@ async function vPlant(){
   document.querySelectorAll("[data-dias]").forEach(i=>i.onchange=()=>guardar("/plantillas/",i.dataset.dias,"dias",i.value));
   document.querySelectorAll("[data-bloq]").forEach(i=>i.onchange=()=>guardar("/plantillas/",i.dataset.bloq,"bloque",i.value));
   document.querySelectorAll("[data-off]").forEach(i=>i.onchange=()=>guardar("/plantillas/",i.dataset.off,"offset_dias",i.value));
+  document.querySelectorAll("[data-carr]").forEach(i=>i.onchange=()=>guardar("/plantillas/",i.dataset.carr,"carril",i.value));
   document.querySelectorAll("[data-edias]").forEach(i=>i.onchange=()=>guardar("/plantillas-empaque/",i.dataset.edias,"dias",i.value));
 }
 

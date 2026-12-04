@@ -27,7 +27,7 @@ import { relojLocal, comoDia } from '../lib/tareas.js';
 import {
     PLAZOS, DESCUENTO_MAQUILA, TIPOS, ORIGENES, ESTADOS, ESTADOS_ACTIVOS,
     CADENAS, LINEAS, LINEAS_EXIGIDAS, MESES_AVISO_LINEA, MOTIVOS_REPROGRAMACION,
-    TIPOS_DECISION, FASES, TOPES_PROPIOS, ARTE_MESES, tareasDe, plazoDe, fechaObjetivoCalculada,
+    TIPOS_DECISION, FASES, CARRILES, TOPES_PROPIOS, ARTE_MESES, tareasDe, plazoDe, fechaObjetivoCalculada,
     hitosDe, hitosDeEtapas, semaforoDe, avisoLinea, diasEntre, mesDe,
     bloquesDe, duracionDe, etapasConFecha, sumarDias, conCadenaDeEmpaque, conDesfaseResuelto,
 } from '../lib/desarrollos-reglas.js';
@@ -100,7 +100,7 @@ function loQueFaltaParaAbrir(p) {
 async function plantillaDe(tipo, origen, cliente) {
     const q = cliente ? cliente.query.bind(cliente) : consultar;
     const { rows } = await q(
-        `SELECT orden, bloque, etapa, dias, aplica, rol, offset_dias, es_empaque, depende_de, opcional
+        `SELECT orden, bloque, etapa, dias, aplica, rol, offset_dias, es_empaque, depende_de, opcional, carril
            FROM des_plantillas
           WHERE tipo = $1 AND origen = $2 AND aplica ORDER BY bloque, orden`,
         [tipo, origen]
@@ -144,7 +144,7 @@ async function cadenaEmpaqueDe(tipo, origen, cliente) {
     if (!tipo || !origen) return [];
     const q = cliente ? cliente.query.bind(cliente) : consultar;
     const { rows } = await q(
-        `SELECT orden, etapa, dias, aplica, depende_de FROM des_plantillas_empaque
+        `SELECT orden, etapa, dias, aplica, depende_de, carril FROM des_plantillas_empaque
           WHERE tipo = $1 AND origen = $2 AND aplica ORDER BY orden`,
         [tipo, origen]
     );
@@ -185,11 +185,11 @@ async function crearEtapas(cliente, proyecto, etapasPlantilla) {
     const conFecha = etapasConFecha(proyecto.fecha_ingreso, etapasPlantilla);
     for (const e of conFecha) {
         await cliente.query(
-            `INSERT INTO des_proyecto_etapas (proyecto_id, orden, bloque, etapa, dias, fecha_inicio, fecha_fin, offset_dias)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+            `INSERT INTO des_proyecto_etapas (proyecto_id, orden, bloque, etapa, dias, fecha_inicio, fecha_fin, offset_dias, carril)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
              ON CONFLICT (proyecto_id, orden) DO NOTHING`,
             [proyecto.id, e.orden, e.bloque, e.etapa, e.dias, e.fecha_inicio, e.fecha_fin,
-             e.offset_dias || 0]
+             e.offset_dias || 0, e.carril || 'Común']
         );
     }
     return conFecha.length;
@@ -319,6 +319,7 @@ rutasDesarrollos.get('/sesion', leer, async (req, res, next) => {
                    marcar otro tema como opcional no necesita tocar la
                    pantalla. */
                 opcionales: await temasOpcionales(),
+                carriles: CARRILES,
                 roles,
             },
         });
@@ -364,6 +365,7 @@ rutasDesarrollos.post('/simular', leer, async (req, res, next) => {
                     return {
                         etapa: e.etapa, dias: e.dias,
                         depende_de: e.depende_de || [],
+                        carril: e.carril || 'Común',
                         desfase: Number(e.offset_dias) || 0,
                         fecha_inicio: f.fecha_inicio || null,
                         // `fecha` es el fin del tema: lo que se muestra como su
@@ -940,6 +942,14 @@ rutasDesarrollos.put('/plantillas/:id', administrar, async (req, res, next) => {
         const dias = b.dias === undefined ? null : Math.max(0, Math.round(Number(b.dias) || 0));
         const bloque = b.bloque === undefined ? null : Math.max(0, Math.round(Number(b.bloque) || 0));
         const off = b.offset_dias === undefined ? null : Math.max(0, Math.round(Number(b.offset_dias) || 0));
+        /* El carril es dato, como todo lo demás de esta tabla: si un tema está
+           en el grupo equivocado se corrige acá y no hace falta desplegar
+           nada. Se acepta solo uno de los tres: un nombre libre llenaría la
+           pantalla de grupos de a uno por una falta de ortografía. */
+        const carril = b.carril === undefined ? null
+            : (CARRILES.includes(texto(b.carril, 40)) ? texto(b.carril, 40) : null);
+        if (b.carril !== undefined && !carril)
+            throw fallo(400, 'Carril desconocido. Son: ' + CARRILES.join(', ') + '.');
         const { rows } = await consultar(
             `UPDATE des_plantillas SET
                 etapa = COALESCE($2, etapa),
@@ -947,10 +957,11 @@ rutasDesarrollos.put('/plantillas/:id', administrar, async (req, res, next) => {
                 bloque = COALESCE($4, bloque),
                 aplica = COALESCE($5, aplica),
                 offset_dias = COALESCE($7, offset_dias),
+                carril = COALESCE($8, carril),
                 actualizado_en = now(), actualizado_por = $6
               WHERE id = $1 RETURNING *`,
             [id, texto(b.etapa, 200), dias, bloque,
-             b.aplica === undefined ? null : !!b.aplica, quien(req), off]
+             b.aplica === undefined ? null : !!b.aplica, quien(req), off, carril]
         );
         if (!rows.length) throw fallo(404, 'No existe esa etapa de plantilla.');
         await anotar(req, null, 'plantilla',
