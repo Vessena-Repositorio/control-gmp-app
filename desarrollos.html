@@ -1280,12 +1280,38 @@ async function vPlant(){
   $("#vista").innerHTML='<h1 class="pag">Plantillas</h1><p class="pag-sub">Cargando…</p>';
   let d;try{d=await api("/plantillas");}catch(e){return aviso(e.message,"bad");}
   const lejos=d.caminos.filter(c=>c.difiere!==null&&Math.abs(c.difiere)>=1);
+  /* Las dos relaciones que no son "después de": con qué tema se cierra y con
+     cuál arranca. Las opciones son sus hermanos del mismo camino o de la misma
+     cadena, porque la relación vale ahí adentro: por eso es un desplegable y
+     no un campo libre, donde una falta de ortografía no movería nada y no se
+     notaría. */
+  const REL={
+    term:{campo:"termina_con",vacio:"— cierra solo —",
+          tit:"Este tema no se cierra antes que el elegido. Lo estira; nunca lo acorta."},
+    eterm:{campo:"termina_con",vacio:"— cierra solo —",
+          tit:"Este tema no se cierra antes que el elegido. Lo estira; nunca lo acorta."},
+    emp:{campo:"empieza_con",vacio:"— arranca solo —",
+          tit:"Este tema arranca el mismo día que el elegido, no cuando aquel termina."},
+    eemp:{campo:"empieza_con",vacio:"— arranca solo —",
+          tit:"Este tema arranca el mismo día que el elegido, no cuando aquel termina."}};
+  const selRel=(marca,e,hermanos)=>{
+    const r=REL[marca];
+    return '<select class="in" style="width:150px" data-'+marca+'="'+e.id+'" title="'+r.tit+'">'+
+      '<option value="">'+r.vacio+'</option>'+
+      (hermanos||[]).filter(h=>h.etapa!==e.etapa).map(h=>
+        '<option value="'+esc(h.etapa)+'"'+(e[r.campo]===h.etapa?" selected":"")+'>'+esc(h.etapa)+'</option>').join("")+
+    '</select>';
+  };
   $("#vista").innerHTML=
     '<h1 class="pag">Plantillas: los tiempos de cada camino</h1>'+
     '<p class="pag-sub">Las etapas del <b>mismo bloque corren en paralelo</b>; los bloques van uno detrás de otro. '+
       'La duración del proyecto es la suma, bloque por bloque, de la etapa más larga. De acá sale la fecha objetivo.<br>'+
       'El <b>carril</b> dice de qué trabajo es cada tema —la fórmula, el arte y el empaque, o lo común— y sirve para leer el plan '+
       'agrupado. <b>No entra en el cálculo</b>: cambiarlo no mueve ninguna fecha.<br>'+
+      'Además de <b>«después de»</b> hay dos relaciones más. Un tema puede <b>no cerrarse antes que otro</b> —el diseño del arte no '+
+      'se da por terminado hasta que la prueba en máquina dice que la etiqueta corre bien: ese tema <b>se estira</b> hasta ahí, nunca '+
+      'se acorta, y lo que se edita siguen siendo sus días propios— y puede <b>arrancar con otro</b> en vez de esperar a que '+
+      'termine, como la cotización de materias primas, que se pide el mismo día que arranca la fórmula.<br>'+
       'Editar un tiempo <b>no mueve la fecha de los proyectos ya abiertos</b>: cada uno se llevó su copia el día de la apertura, '+
       'y su fecha es un compromiso, no un cálculo que se rehace.</p>'+
     (lejos.length?'<div class="ctx-help warn"><b>'+lejos.length+' camino'+(lejos.length===1?"":"s")+
@@ -1325,9 +1351,23 @@ async function vPlant(){
                 ?'<div class="rol">después de: '+esc(e.depende_de.join(' · '))+
                  (e.offset_dias?' <span class="nota">(día '+e.offset_dias+' del tramo)</span>':'')+'</div>'
                 :e.offset_dias?'<div class="rol">arranca a los '+e.offset_dias+' días del tramo</div>':"")+
+              /* Un tema puede no cerrarse antes que otro: el arte no se da por
+                 terminado hasta que la prueba en máquina dice que la etiqueta
+                 corre bien. Entonces ocupa más días que los cargados, y eso
+                 hay que decirlo o el número de al lado no se entiende. */
+              (e.empieza_con?'<div class="rol">arranca con: '+esc(e.empieza_con)+
+                 (e.offset_dias?' <span class="nota">(día '+e.offset_dias+' del tramo)</span>':'')+'</div>':"")+
+              (e.termina_con
+                ?'<div class="rol">no cierra antes que: '+esc(e.termina_con)+
+                 (e.dias_propios!==undefined&&e.dias>e.dias_propios
+                   ?' <span class="nota">('+e.dias_propios+' d cargados, ocupa '+e.dias+')</span>':'')+'</div>':"")+
             '</div>'+
             (esAdmin()
-              ? '<input class="in" type="number" min="0" style="width:72px" value="'+e.dias+'" data-dias="'+e.id+'" title="Días que dura">'+
+              /* Los días que se editan son los CARGADOS. Si el tema se estira
+                 porque termina con otro, el input tiene que seguir mostrando
+                 el 60 que alguien escribió y no el 75 que ocupa: si no, al
+                 guardar 60 volvería 75 y nadie entendería por qué. */
+              ? '<input class="in" type="number" min="0" style="width:72px" value="'+(e.dias_propios!==undefined?e.dias_propios:e.dias)+'" data-dias="'+e.id+'" title="Días que dura">'+
                 '<input class="in" type="number" min="0" style="width:60px" value="'+e.bloque+'" data-bloq="'+e.id+'" title="Tramo (las del mismo tramo corren en paralelo)">'+
                 '<input class="in" type="number" min="0" style="width:72px" value="'+(e.offset_dias||0)+'" data-off="'+e.id+'" title="Arranca a los N días del tramo. 0 = con el tramo. Es lo que encadena una etapa detrás de otra.">'+
                 /* El carril solo agrupa: cambiarlo no mueve ninguna fecha, por
@@ -1335,7 +1375,8 @@ async function vPlant(){
                 '<select class="in" style="width:130px" data-carr="'+e.id+'" title="De qué trabajo es el tema. Solo agrupa el plan; no cambia ninguna fecha.">'+
                   (CAT.carriles||["Fórmula","Arte y empaque","Común"]).map(c=>
                     '<option value="'+esc(c)+'"'+((e.carril||"Común")===c?" selected":"")+'>'+esc(c)+'</option>').join("")+
-                '</select>'
+                '</select>'+
+                selRel("term",e,c.etapas)+selRel("emp",e,c.etapas)
               : '<span class="nota">'+e.dias+' d · tramo '+e.bloque+' · '+esc(e.carril||"Común")+'</span>')+
             '</div>').join("")+
           '</div>').join("")+
@@ -1360,15 +1401,24 @@ async function vPlant(){
               ?'<div class="rol">después de: '+esc(e.depende_de.join(' · '))+
                ' <span class="nota">(día '+(e.offset_dias||0)+' de la cadena)</span></div>'
               :'<div class="rol">arranca con la cadena</div>')+
+            (e.empieza_con?'<div class="rol">arranca con: '+esc(e.empieza_con)+'</div>':"")+
+            (e.termina_con
+              ?'<div class="rol">no cierra antes que: '+esc(e.termina_con)+
+               (e.dias_ocupa>e.dias?' <span class="nota">('+e.dias+' d cargados, ocupa '+e.dias_ocupa+')</span>':'')+'</div>':"")+
           '</div>'+
-          (esAdmin()?'<input class="in" type="number" min="0" style="width:80px" value="'+e.dias+'" data-edias="'+e.id+'">'
-                    :'<span class="nota">'+e.dias+' d</span>')+
+          (esAdmin()?'<input class="in" type="number" min="0" style="width:80px" value="'+e.dias+'" data-edias="'+e.id+'">'+
+                     selRel("eterm",e,c.etapas)+selRel("eemp",e,c.etapas)
+                    :'<span class="nota">'+e.dias+' d'+(e.dias_ocupa>e.dias?' · ocupa '+e.dias_ocupa:'')+'</span>')+
           '</div>').join("")+
       '</div>').join("")+
     (esAdmin()?'<div class="nota">Los cambios se guardan al salir del campo.</div>':"");
 
+  /* Los días y el tramo son números; el carril y "termina con" son texto. Con
+     un Number() para todos, el carril se guardaba como NaN -> null y el
+     servidor contestaba "Carril desconocido". */
+  const NUM=new Set(["dias","bloque","offset_dias"]);
   const guardar=async(ruta,id,campo,valor)=>{
-    try{await api(ruta+id,{method:"PUT",body:JSON.stringify({[campo]:Number(valor)})});vPlant();}
+    try{await api(ruta+id,{method:"PUT",body:JSON.stringify({[campo]:NUM.has(campo)?Number(valor):valor})});vPlant();}
     catch(e){aviso(e.message,"bad");}
   };
   document.querySelectorAll("[data-dias]").forEach(i=>i.onchange=()=>guardar("/plantillas/",i.dataset.dias,"dias",i.value));
@@ -1376,6 +1426,10 @@ async function vPlant(){
   document.querySelectorAll("[data-off]").forEach(i=>i.onchange=()=>guardar("/plantillas/",i.dataset.off,"offset_dias",i.value));
   document.querySelectorAll("[data-carr]").forEach(i=>i.onchange=()=>guardar("/plantillas/",i.dataset.carr,"carril",i.value));
   document.querySelectorAll("[data-edias]").forEach(i=>i.onchange=()=>guardar("/plantillas-empaque/",i.dataset.edias,"dias",i.value));
+  document.querySelectorAll("[data-term]").forEach(i=>i.onchange=()=>guardar("/plantillas/",i.dataset.term,"termina_con",i.value));
+  document.querySelectorAll("[data-emp]").forEach(i=>i.onchange=()=>guardar("/plantillas/",i.dataset.emp,"empieza_con",i.value));
+  document.querySelectorAll("[data-eterm]").forEach(i=>i.onchange=()=>guardar("/plantillas-empaque/",i.dataset.eterm,"termina_con",i.value));
+  document.querySelectorAll("[data-eemp]").forEach(i=>i.onchange=()=>guardar("/plantillas-empaque/",i.dataset.eemp,"empieza_con",i.value));
 }
 
 /* ───────── Roles ───────── */

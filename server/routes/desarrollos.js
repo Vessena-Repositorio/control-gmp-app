@@ -100,7 +100,7 @@ function loQueFaltaParaAbrir(p) {
 async function plantillaDe(tipo, origen, cliente) {
     const q = cliente ? cliente.query.bind(cliente) : consultar;
     const { rows } = await q(
-        `SELECT orden, bloque, etapa, dias, aplica, rol, offset_dias, es_empaque, depende_de, opcional, carril
+        `SELECT orden, bloque, etapa, dias, aplica, rol, offset_dias, es_empaque, depende_de, opcional, carril, termina_con, empieza_con
            FROM des_plantillas
           WHERE tipo = $1 AND origen = $2 AND aplica ORDER BY bloque, orden`,
         [tipo, origen]
@@ -144,11 +144,40 @@ async function cadenaEmpaqueDe(tipo, origen, cliente) {
     if (!tipo || !origen) return [];
     const q = cliente ? cliente.query.bind(cliente) : consultar;
     const { rows } = await q(
-        `SELECT orden, etapa, dias, aplica, depende_de, carril FROM des_plantillas_empaque
+        `SELECT orden, etapa, dias, aplica, depende_de, carril, termina_con, empieza_con FROM des_plantillas_empaque
           WHERE tipo = $1 AND origen = $2 AND aplica ORDER BY orden`,
         [tipo, origen]
     );
     return rows;
+}
+
+/**
+ * El tema con el que otro se cierra (`termina_con`, 101) o arranca
+ * (`empieza_con`, 102), validado contra sus hermanos.
+ *
+ * Tiene que ser el nombre de OTRO tema del MISMO camino o de la misma cadena.
+ * Un nombre con una falta de ortografia no estiraria ni correria nada y no se
+ * notaria -- es el mismo silencio de las dependencias colgadas que hubo que
+ * limpiar en la 097 -- asi que se rechaza en vez de guardarse. Vacio borra la
+ * relacion.
+ *
+ * Devuelve null cuando el pedido no trae el campo; quien llama mira
+ * `b[campo] !== undefined` para saber si tiene que escribir.
+ */
+async function temaHermano(b, id, tabla, campo) {
+    if (b[campo] === undefined) return null;
+    if (!['des_plantillas', 'des_plantillas_empaque'].includes(tabla))
+        throw fallo(500, 'Tabla desconocida.');
+    const nombre = texto(b[campo], 200);
+    if (!nombre) return null;
+    const { rows } = await consultar(
+        `SELECT 1 FROM ${tabla} f
+           JOIN ${tabla} h ON h.tipo = f.tipo AND h.origen = f.origen AND h.id <> f.id
+          WHERE f.id = $1 AND h.etapa = $2`,
+        [id, nombre]);
+    if (!rows.length)
+        throw fallo(400, 'No hay ningún otro tema "' + nombre + '" en ese mismo camino.');
+    return nombre;
 }
 
 /**
@@ -366,6 +395,10 @@ rutasDesarrollos.post('/simular', leer, async (req, res, next) => {
                         etapa: e.etapa, dias: e.dias,
                         depende_de: e.depende_de || [],
                         carril: e.carril || 'Común',
+                        // Las otras dos relaciones (101, 102), para que la
+                        // vista previa diga por qué un tema cae donde cae.
+                        termina_con: e.termina_con || null,
+                        empieza_con: e.empieza_con || null,
                         desfase: Number(e.offset_dias) || 0,
                         fecha_inicio: f.fecha_inicio || null,
                         // `fecha` es el fin del tema: lo que se muestra como su
@@ -906,7 +939,11 @@ rutasDesarrollos.get('/plantillas', leer, async (_req, res, next) => {
                 empaques.push({ tipo, origen, dias,
                                 etapas: etapas.map((e) => {
                                     const r = resuelta.find((x) => x.etapa === e.etapa);
-                                    return { ...e, offset_dias: r ? r.offset_dias : 0 };
+                                    /* `dias` es el cargado, que es el que se edita;
+                                       `dias_ocupa` es el que el tema ocupa de verdad
+                                       cuando `termina_con` lo estira (101). */
+                                    return { ...e, offset_dias: r ? r.offset_dias : 0,
+                                             dias_ocupa: r ? r.dias : (Number(e.dias) || 0) };
                                 }),
                                 meses: Math.round(dias / 30.44 * 10) / 10 });
             }
@@ -920,13 +957,18 @@ rutasDesarrollos.put('/plantillas-empaque/:id', administrar, async (req, res, ne
         const id = Number(req.params.id);
         const b = req.body || {};
         const dias = b.dias === undefined ? null : Math.max(0, Math.round(Number(b.dias) || 0));
+        const termina = await temaHermano(b, id, 'des_plantillas_empaque', 'termina_con');
+        const empieza = await temaHermano(b, id, 'des_plantillas_empaque', 'empieza_con');
         const { rows } = await consultar(
             `UPDATE des_plantillas_empaque SET
                 etapa = COALESCE($2, etapa), dias = COALESCE($3, dias),
                 aplica = COALESCE($4, aplica),
+                termina_con = CASE WHEN $6 THEN $7 ELSE termina_con END,
+                empieza_con = CASE WHEN $8 THEN $9 ELSE empieza_con END,
                 actualizado_en = now(), actualizado_por = $5
               WHERE id = $1 RETURNING *`,
-            [id, texto(b.etapa, 200), dias, b.aplica === undefined ? null : !!b.aplica, quien(req)]
+            [id, texto(b.etapa, 200), dias, b.aplica === undefined ? null : !!b.aplica, quien(req),
+             b.termina_con !== undefined, termina, b.empieza_con !== undefined, empieza]
         );
         if (!rows.length) throw fallo(404, 'No existe esa etapa de empaque.');
         await anotar(req, null, 'plantilla de empaque',
@@ -950,6 +992,8 @@ rutasDesarrollos.put('/plantillas/:id', administrar, async (req, res, next) => {
             : (CARRILES.includes(texto(b.carril, 40)) ? texto(b.carril, 40) : null);
         if (b.carril !== undefined && !carril)
             throw fallo(400, 'Carril desconocido. Son: ' + CARRILES.join(', ') + '.');
+        const termina = await temaHermano(b, id, 'des_plantillas', 'termina_con');
+        const empieza = await temaHermano(b, id, 'des_plantillas', 'empieza_con');
         const { rows } = await consultar(
             `UPDATE des_plantillas SET
                 etapa = COALESCE($2, etapa),
@@ -958,10 +1002,13 @@ rutasDesarrollos.put('/plantillas/:id', administrar, async (req, res, next) => {
                 aplica = COALESCE($5, aplica),
                 offset_dias = COALESCE($7, offset_dias),
                 carril = COALESCE($8, carril),
+                termina_con = CASE WHEN $9 THEN $10 ELSE termina_con END,
+                empieza_con = CASE WHEN $11 THEN $12 ELSE empieza_con END,
                 actualizado_en = now(), actualizado_por = $6
               WHERE id = $1 RETURNING *`,
             [id, texto(b.etapa, 200), dias, bloque,
-             b.aplica === undefined ? null : !!b.aplica, quien(req), off, carril]
+             b.aplica === undefined ? null : !!b.aplica, quien(req), off, carril,
+             b.termina_con !== undefined, termina, b.empieza_con !== undefined, empieza]
         );
         if (!rows.length) throw fallo(404, 'No existe esa etapa de plantilla.');
         await anotar(req, null, 'plantilla',

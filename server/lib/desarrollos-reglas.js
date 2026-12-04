@@ -49,33 +49,80 @@
  *
  * Si una etapa no depende de nada, vale su `offset_dias` cargado a mano, que
  * sigue sirviendo para los casos sueltos.
+ *
+ * `empieza_con` es la tercera: arranca el mismo dia que arranca otro, no
+ * cuando aquel termina. La cotizacion de materias primas se pide junto con el
+ * desarrollo de la formula, no despues (Claudia, 04/12/2026).
+ *
+ * Y `termina_con` es la otra mitad: no cuando EMPIEZA un tema sino cuando se
+ * da por CERRADO. El diseño del arte arranca el dia uno de la cadena, al mismo
+ * tiempo que el tipo de material, pero no se cierra hasta que la prueba en
+ * maquina dice que la etiqueta corre bien en la linea (Claudia, 04/12/2026).
+ * El tema se ESTIRA: dura lo mas largo entre sus propios dias y lo que falta
+ * para que cierre el otro, y nunca se acorta. "Termina cuando termina aquel"
+ * quiere decir "no se da por cerrado antes", no "se cierra aunque no este
+ * hecho". Un nombre que no exista en el bloque se ignora, igual que una
+ * dependencia colgada: no se inventa nada.
  */
 export function conDesfaseResuelto(lista) {
     const porNombre = new Map(lista.map((e) => [e.etapa, e]));
     const cache = new Map();
 
+    /* El guardia de ciclos distingue las dos preguntas -- cuando ARRANCA y
+       cuando CIERRA un tema -- porque son dos recursiones distintas sobre el
+       mismo nombre: finDe pregunta por el inicio del mismo tema, y si
+       compartieran marca se cortaria a si misma y devolveria 0. */
     const finDe = (e, enCurso) => {
         if (cache.has(e.etapa)) return cache.get(e.etapa);
         // Un ciclo -- A espera a B y B espera a A -- no puede colgar el
         // calculo ni inventar una fecha: se corta tratando a la etapa como si
         // arrancara con el bloque.
-        if (enCurso.has(e.etapa)) return 0;
-        enCurso.add(e.etapa);
-        const fin = inicioDe(e, enCurso) + (Number(e.dias) || 0);
-        enCurso.delete(e.etapa);
+        if (enCurso.has('fin:' + e.etapa)) return 0;
+        enCurso.add('fin:' + e.etapa);
+        let fin = inicioDe(e, enCurso) + (Number(e.dias) || 0);
+        // No se cierra antes que el tema con el que termina.
+        const par = e.termina_con ? porNombre.get(e.termina_con) : null;
+        if (par && par !== e) fin = Math.max(fin, finDe(par, enCurso));
+        enCurso.delete('fin:' + e.etapa);
         cache.set(e.etapa, fin);
         return fin;
     };
 
     const inicioDe = (e, enCurso) => {
+        if (enCurso.has('ini:' + e.etapa)) return 0;
+        enCurso.add('ini:' + e.etapa);
         const previas = (e.depende_de || [])
             .map((n) => porNombre.get(n))
             .filter((d) => d && d !== e);
-        if (!previas.length) return Number(e.offset_dias) || 0;
-        return Math.max(...previas.map((d) => finDe(d, enCurso)));
+        let inicio = previas.length
+            ? Math.max(...previas.map((d) => finDe(d, enCurso)))
+            : (Number(e.offset_dias) || 0);
+        /* `empieza_con` es la tercera relacion: arranca el mismo dia que arranca
+           otro. "La cotizacion de materias primas empieza cuando empieza el
+           desarrollo de formula" (Claudia, 04/12/2026) -- no cuando termina, que
+           es lo unico que sabia decir `depende_de`.
+
+           Con las dos cargadas gana la mas tardia: ni se adelanta a sus
+           dependencias ni al tema con el que arranca. */
+        const junto = e.empieza_con ? porNombre.get(e.empieza_con) : null;
+        if (junto && junto !== e) inicio = Math.max(inicio, inicioDe(junto, enCurso));
+        enCurso.delete('ini:' + e.etapa);
+        return inicio;
     };
 
-    return lista.map((e) => ({ ...e, offset_dias: inicioDe(e, new Set()) }));
+    return lista.map((e) => {
+        const offset = inicioDe(e, new Set());
+        /* Los dias que el tema OCUPA, que es lo que miran el bloque y las
+           fechas. Para casi todos son los suyos; para uno con `termina_con`
+           son los que van de su arranque al cierre del otro. Los propios
+           quedan a la vista en `dias_propios`: es el dato que se edita, y si
+           la pantalla mostrara el estirado nadie entenderia por que al
+           guardar 60 vuelve 75. */
+        const fin = finDe(e, new Set());
+        return { ...e, offset_dias: offset,
+                 dias_propios: Number(e.dias) || 0,
+                 dias: Math.max(0, fin - offset) };
+    });
 }
 
 export function bloquesDe(etapas) {
@@ -157,6 +204,9 @@ export function conCadenaDeEmpaque(etapasProducto, cadenaEmpaque) {
         dias: Number(e.dias) || 0,
         offset_dias: 0,
         depende_de: e.depende_de || [],
+        // El arte no se cierra antes que las pruebas en maquina (101).
+        termina_con: e.termina_con || null,
+        empieza_con: e.empieza_con || null,
         aplica: true,
         deEmpaque: true,
         // Toda la cadena es del carril del empaque (migración 099).
@@ -205,6 +255,11 @@ export function etapasConFecha(ingreso, etapas) {
             return {
                 orden: e.orden, bloque: e.bloque, etapa: e.etapa, dias,
                 offset_dias: offset,
+                // Los dias cargados y el tema que lo estira, cuando no son
+                // lo mismo que `dias` (migracion 101).
+                dias_propios: e.dias_propios === undefined ? dias : e.dias_propios,
+                termina_con: e.termina_con || null,
+                empieza_con: e.empieza_con || null,
                 // De qué trabajo es el tema. Solo agrupa; no entra en el
                 // cálculo (migración 099).
                 carril: e.carril || 'Común',
