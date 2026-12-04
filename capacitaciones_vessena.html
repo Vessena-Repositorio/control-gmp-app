@@ -5554,8 +5554,12 @@ $('xlsx-admin').addEventListener('change',function(e){
       }
       $('import-new').innerHTML=newHtml;
 
-      // Store pending data
-      pendingImport={matched,newPeople,file:file.name};
+      /* Lo que la revisión necesita después, cuando se aplique. Va acá porque
+         `excelPeople` vive solo dentro de esta función: el botón «Aplicar
+         cambios» corre en otro lado y no lo ve. Las empresas que trae el
+         archivo son las únicas de las que puede dar de baja a alguien. */
+      pendingImport={matched,newPeople,file:file.name,
+        tipos:[...new Set(excelPeople.map(ep=>ep.tipo))]};
 
       // Show modal
       $('import-modal').classList.add('show');
@@ -5569,8 +5573,24 @@ $('xlsx-admin').addEventListener('change',function(e){
   this.value='';
 });
 
+/* Si algo revienta al aplicar, el botón se quedaba quieto y sin decir nada: el
+   error iba a la consola, que nadie mira. Pasó con una variable que este
+   bloque no veía (`excelPeople`, que vive dentro del lector del archivo), y
+   desde afuera se leía como "el botón no funciona".
+
+   Nada se guarda hasta sv(), al final de todo, así que si falla a mitad de
+   camino el padrón en disco quedó como estaba y recargar lo deja limpio. */
 $('import-confirm').addEventListener('click',function(){
   if(!pendingImport)return;
+  try{ aplicarImportacion(); }
+  catch(err){
+    console.error(err);
+    alert('No se pudo aplicar la importación: '+err.message+
+      '\n\nNo se guardó nada. Recargá la página y volvé a importar el archivo.');
+  }
+});
+
+function aplicarImportacion(){
   const {matched,newPeople}=pendingImport;
   const hoy=new Date().toISOString().slice(0,10);
   let addedCount=0,deactCount=0,reactCount=0,linkCount=0,unlinkCount=0,newSectors=[];
@@ -5629,7 +5649,7 @@ $('import-confirm').addEventListener('click',function(){
      figura en el archivo, está de baja" -- las 14 personas de Cleanway,
      Limpieza y Packs se daban de baja de un saque, sin que el archivo dijera
      una palabra sobre ellas. No decir nada no es decir que se fueron. */
-  const tiposDelArchivo=new Set(excelPeople.map(ep=>ep.tipo));
+  const tiposDelArchivo=new Set(pendingImport.tipos||[]);
   const fueraDeAlcance=[];
   PE.forEach(p=>{
     if(p.a===false||finales.has(p.n)||mantener.has(p.n))return;
@@ -5708,7 +5728,7 @@ $('import-confirm').addEventListener('click',function(){
       [...tiposDelArchivo].join(' y ')+', y de ellos no dice nada ('+
       fueraDeAlcance.slice(0,6).map(p=>p.n).join(', ')+
       (fueraDeAlcance.length>6?' y '+(fueraDeAlcance.length-6)+' más':'')+')':''));
-});
+}
 
 // Export personnel
 $('btn-altas').addEventListener('click',abrirCargaAltas);
