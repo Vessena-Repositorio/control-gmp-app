@@ -225,15 +225,55 @@ function excluidosValidos(lista, etapasPlantilla) {
 }
 
 /** La cadena del material de empaque de una variante. */
-async function cadenaEmpaqueDe(tipo, origen, cliente) {
+/**
+ * La cadena de etiqueta de una variante, para un tipo de producto (117).
+ *
+ * Una misma etiqueta no se arma igual en todos los caminos: en el Complejo el
+ * arte vive ADENTRO de la cadena, y en el Simple es un tema aparte -- lo hace
+ * el cliente o Vessena -- y la cadena arranca despues. Por eso una cadena
+ * puede declarar para que tipo de producto es; las que no lo declaran valen
+ * para cualquiera, que es como quedan las cuatro del Complejo.
+ *
+ * Se prefiere la cadena propia del tipo sobre la general, y entre las de la
+ * misma familia manda el formato de etiqueta que eligio el proyecto.
+ */
+async function cadenaEmpaqueDe(tipo, origen, cliente, tipoProducto, variante) {
     if (!tipo || !origen) return [];
     const q = cliente ? cliente.query.bind(cliente) : consultar;
     const { rows } = await q(
-        `SELECT orden, etapa, dias, aplica, depende_de, carril, termina_con, empieza_con, pronto_para FROM des_plantillas_empaque
-          WHERE tipo = $1 AND origen = $2 AND aplica ORDER BY orden`,
-        [tipo, origen]
+        `SELECT orden, etapa, dias, aplica, depende_de, carril, termina_con,
+                empieza_con, pronto_para, tipo_producto, variante
+           FROM des_plantillas_empaque
+          WHERE tipo = $1 AND origen = $2 AND aplica
+            AND (tipo_producto IS NULL OR tipo_producto = $3)
+          ORDER BY orden`,
+        [tipo, origen, tipoProducto || null]
     );
-    return rows;
+    if (!rows.length) return [];
+    /* Si hay cadena propia del tipo de producto, la general no se usa. */
+    const propias = rows.filter((r) => r.tipo_producto);
+    const familia = propias.length ? propias : rows;
+    /* Y entre las de la familia, la del formato elegido. Con un solo formato
+       -- o con ninguno declarado -- se toma el que haya. */
+    const formatos = [...new Set(familia.map((r) => r.variante).filter(Boolean))];
+    if (!formatos.length) return familia;
+    const elegido = formatos.includes(variante) ? variante : formatos[0];
+    return familia.filter((r) => r.variante === elegido);
+}
+
+/** Los formatos de etiqueta que ofrece una cadena, para preguntarlos (117). */
+async function formatosDeEtiqueta() {
+    const { rows } = await consultar(
+        `SELECT DISTINCT tipo, origen, COALESCE(tipo_producto, '') AS para, variante
+           FROM des_plantillas_empaque
+          WHERE aplica AND variante IS NOT NULL
+          ORDER BY tipo, origen, variante`);
+    const m = {};
+    for (const r of rows) {
+        const k = r.tipo + '|' + r.origen + '|' + r.para;
+        (m[k] = m[k] || []).push(r.variante);
+    }
+    return m;
 }
 
 /**
@@ -369,7 +409,8 @@ async function porPlantilla(p, cliente) {
         [p.tipo, p.origen]);
     const admite = (reglaEt[0] && reglaEt[0].permite) || [];
     const cadena = admite.includes(p.empaque_tipo)
-        ? await cadenaEmpaqueDe(p.empaque_tipo, p.empaque_origen, cliente) : [];
+        ? await cadenaEmpaqueDe(p.empaque_tipo, p.empaque_origen, cliente,
+                                p.tipo, p.empaque_variante) : [];
     /* Las reglas que valen solo para esta variante de empaque (107) se aplican
        ANTES de meter la cadena: son del camino del producto, y lo que cambian
        -- cuando arranca el costeo, por ejemplo -- tiene que estar resuelto para
@@ -558,6 +599,10 @@ rutasDesarrollos.get('/sesion', leer, async (req, res, next) => {
                    desarrollo es. Sale del catalogo, con su ayuda, asi que
                    agregar una clase no necesita tocar la pantalla. */
                 clases: await clasesDe(),
+                /* Los formatos de etiqueta -- autoadhesiva, wrap around -- que
+                   ofrece cada cadena (117). Solo se pregunta donde hay mas de
+                   uno. */
+                formatos: await formatosDeEtiqueta(),
                 /* Y que etiqueta admite cada camino, para no ofrecer lo que no
                    existe ni esconder lo que si. */
                 etiquetas: await etiquetasPorCamino(),
@@ -574,6 +619,7 @@ rutasDesarrollos.post('/simular', leer, async (req, res, next) => {
             tipo: texto(req.body?.tipo, 20),
             origen: texto(req.body?.origen, 20),
             clase: texto(req.body?.clase, 80) || null,
+            empaque_variante: texto(req.body?.empaque_variante, 60) || null,
             maquila: booleano(req.body?.maquila),
             fecha_ingreso: aFecha(req.body?.fecha_ingreso),
             empaque_tipo: ['simple', 'complejo'].includes(req.body?.empaque_tipo) ? req.body.empaque_tipo : null,
@@ -716,6 +762,7 @@ rutasDesarrollos.post('/proyectos', cargar, async (req, res, next) => {
             // "ser local": el Estandar importado tambien elige.
             empaque_tipo: etTipo,
             empaque_origen: etOrigen,
+            empaque_variante: etTipo ? (texto(b.empaque_variante, 60) || null) : null,
             // Los temas opcionales que este proyecto no lleva. Se filtran
             // contra la plantilla, asi que lo que no sea opcional se ignora.
             temas_excluidos: b.temas_excluidos,
@@ -760,8 +807,8 @@ rutasDesarrollos.post('/proyectos', cargar, async (req, res, next) => {
                    (nombre, marca, tipo, origen, maquila, varia_activo, fecha_ingreso,
                     fecha_objetivo, fecha_objetivo_actual, excepcion_motivo, linea, estado,
                     precio_posicion, costo_objetivo, forecast, notas, creado_por, creado_por_id,
-                    empaque_tipo, empaque_origen, temas_excluidos, clase)
-                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
+                    empaque_tipo, empaque_origen, temas_excluidos, clase, empaque_variante)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)
                  RETURNING *`,
                 [datos.nombre, datos.marca, datos.tipo, datos.origen, datos.maquila,
                  datos.varia_activo, datos.fecha_ingreso, objetivo,
@@ -769,7 +816,8 @@ rutasDesarrollos.post('/proyectos', cargar, async (req, res, next) => {
                  datos.linea, falta.length ? 'Solicitud' : 'Desarrollo',
                  datos.precio_posicion, datos.costo_objetivo, datos.forecast, datos.notas,
                  quien(req), req.usuario?.id || null,
-                 datos.empaque_tipo, datos.empaque_origen, excluidos, datos.clase]
+                 datos.empaque_tipo, datos.empaque_origen, excluidos, datos.clase,
+                 datos.empaque_variante]
             );
             const p = rows[0];
             if (!falta.length) {
@@ -810,6 +858,8 @@ rutasDesarrollos.put('/proyectos/:id', cargar, async (req, res, next) => {
             maquila: b.maquila === undefined ? antes.maquila : booleano(b.maquila),
             varia_activo: b.varia_activo === undefined ? antes.varia_activo : booleano(b.varia_activo),
             clase: b.clase === undefined ? antes.clase : null,
+            empaque_variante: b.empaque_variante === undefined
+                ? antes.empaque_variante : (texto(b.empaque_variante, 60) || null),
             empaque_tipo: b.empaque_tipo === undefined ? antes.empaque_tipo
                 : (['simple', 'complejo'].includes(b.empaque_tipo) ? b.empaque_tipo : null),
             empaque_origen: b.empaque_origen === undefined ? antes.empaque_origen
@@ -835,6 +885,7 @@ rutasDesarrollos.put('/proyectos/:id', cargar, async (req, res, next) => {
                 datos.empaque_tipo, datos.empaque_origen);
             datos.empaque_tipo = et;
             datos.empaque_origen = eo;
+            if (!et) datos.empaque_variante = null;
         }
 
         /* La lista de temas que no lleva se limpia contra la plantilla ANTES de
@@ -854,6 +905,8 @@ rutasDesarrollos.put('/proyectos/:id', cargar, async (req, res, next) => {
             // La variante de empaque es parte de la clasificacion: cambia la
             // cadena mas larga del proyecto y con ella la fecha.
             datos.empaque_tipo !== antes.empaque_tipo || datos.empaque_origen !== antes.empaque_origen ||
+            // El formato de etiqueta elige otra cadena entera (117).
+            datos.empaque_variante !== antes.empaque_variante ||
             // Y la clase decide QUE PLANTILLA se copia (112), asi que cambiarla
             // es el cambio de clasificacion mas grande que hay.
             datos.clase !== antes.clase ||
@@ -877,7 +930,7 @@ rutasDesarrollos.put('/proyectos/:id', cargar, async (req, res, next) => {
                     precio_posicion = $10, costo_objetivo = $11, forecast = $12, notas = $13,
                     fecha_objetivo = $14, fecha_objetivo_actual = $15, migracion = $17,
                     empaque_tipo = $18, empaque_origen = $19, temas_excluidos = $20,
-                    clase = $21,
+                    clase = $21, empaque_variante = $22,
                     actualizado_en = now(), actualizado_por = $16
                   WHERE id = $1 RETURNING *`,
                 [id, datos.nombre, datos.marca, datos.tipo, datos.origen, datos.maquila,
@@ -885,7 +938,7 @@ rutasDesarrollos.put('/proyectos/:id', cargar, async (req, res, next) => {
                  datos.costo_objetivo, datos.forecast, datos.notas,
                  nuevaObjetivo, nuevaActual, quien(req), datos.migracion,
                  datos.empaque_tipo, datos.empaque_origen, datos.temas_excluidos,
-                 datos.clase]
+                 datos.clase, datos.empaque_variante]
             );
             const p = r[0];
             // Si la clasificacion ahora exige entregables que antes no -- un
@@ -1168,11 +1221,26 @@ rutasDesarrollos.get('/plantillas', leer, async (_req, res, next) => {
         // Las cuatro cadenas del empaque, aparte: son otra pregunta -- cuanto
         // tarda esta etiqueta -- y por eso no son 24 plantillas sino 6 + 4.
         const { rows: emp } = await consultar(
-            `SELECT * FROM des_plantillas_empaque ORDER BY tipo, origen, orden`);
+            `SELECT * FROM des_plantillas_empaque
+              ORDER BY tipo, origen, tipo_producto NULLS FIRST, variante NULLS FIRST, orden`);
         const empaques = [];
-        for (const tipo of ['complejo', 'simple']) {
-            for (const origen of ORIGENES) {
-                const etapas = emp.filter((r) => r.tipo === tipo && r.origen === origen);
+        /* Una misma etiqueta puede tener varias cadenas (117): la del Complejo,
+           que lleva el arte adentro, y las del Simple, donde el arte es un tema
+           aparte y ademas se parte en autoadhesiva y wrap around. Se agrupan
+           por los cuatro datos que las distinguen. */
+        const familias = [];
+        for (const r of emp) {
+            const k = [r.tipo, r.origen, r.tipo_producto || '', r.variante || ''].join('|');
+            if (!familias.some((f) => f.k === k))
+                familias.push({ k, tipo: r.tipo, origen: r.origen,
+                                tipo_producto: r.tipo_producto, variante: r.variante });
+        }
+        for (const f of familias) {
+            {
+                const { tipo, origen } = f;
+                const etapas = emp.filter((r) => r.tipo === tipo && r.origen === origen
+                    && (r.tipo_producto || '') === (f.tipo_producto || '')
+                    && (r.variante || '') === (f.variante || ''));
                 if (!etapas.length) continue;
                 /* La cadena ya no es una fila india: con las dependencias,
                    varias etapas corren juntas. Se resuelve como un bloque --
@@ -1181,6 +1249,7 @@ rutasDesarrollos.get('/plantillas', leer, async (_req, res, next) => {
                 const dias = resuelta.length
                     ? Math.max(...resuelta.map((e) => e.offset_dias + e.dias)) : 0;
                 empaques.push({ tipo, origen, dias,
+                                tipo_producto: f.tipo_producto, variante: f.variante,
                                 etapas: etapas.map((e) => {
                                     const r = resuelta.find((x) => x.etapa === e.etapa);
                                     /* `dias` es el cargado, que es el que se edita;
