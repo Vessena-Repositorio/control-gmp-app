@@ -96,16 +96,101 @@ function loQueFaltaParaAbrir(p) {
     return falta;
 }
 
-/** Las etapas de la plantilla de un tipo y origen, en orden. */
-async function plantillaDe(tipo, origen, cliente) {
+/**
+ * Las etapas de la plantilla de un camino, en orden.
+ *
+ * La plantilla es tipo x origen x CLASE desde la 112: adentro del Estandar y
+ * del Simple hay desarrollos que casi no comparten nada. Sin clase se toma la
+ * primera del tipo, que es lo que pasa con un proyecto abierto antes de la 112
+ * y con la vista previa mientras todavia no se eligio.
+ */
+async function plantillaDe(tipo, origen, cliente, clase) {
     const q = cliente ? cliente.query.bind(cliente) : consultar;
     const { rows } = await q(
-        `SELECT orden, bloque, etapa, dias, aplica, rol, offset_dias, es_empaque, depende_de, opcional, carril, termina_con, empieza_con, pronto_para
+        `SELECT orden, bloque, etapa, dias, aplica, rol, offset_dias, es_empaque, depende_de, opcional, carril, termina_con, empieza_con, pronto_para, clase
            FROM des_plantillas
-          WHERE tipo = $1 AND origen = $2 AND aplica ORDER BY bloque, orden`,
-        [tipo, origen]
+          WHERE tipo = $1 AND origen = $2 AND aplica
+            AND clase = COALESCE($3, (SELECT c.clase FROM des_clases c
+                                       WHERE c.tipo = $1 AND c.aplica
+                                       ORDER BY c.orden LIMIT 1))
+          ORDER BY bloque, orden`,
+        [tipo, origen, clase || null]
     );
     return rows;
+}
+
+/**
+ * La clase que eligio el proyecto, validada contra el catalogo de su tipo.
+ *
+ * Vacia se acepta: un proyecto puede quedar en Solicitud sin clasificar, igual
+ * que hoy pasa con el tipo y el origen. Lo que no se acepta es una clase que
+ * no existe para ese tipo.
+ */
+async function claseValida(tipo, clase) {
+    const c = texto(clase, 80);
+    if (!c) return null;
+    if (!tipo) throw fallo(400, 'Para elegir la clase de desarrollo hay que decir primero el tipo.');
+    const { rows } = await consultar(
+        `SELECT 1 FROM des_clases WHERE tipo = $1 AND clase = $2 AND aplica`, [tipo, c]);
+    if (!rows.length) {
+        const { rows: hay } = await consultar(
+            `SELECT clase FROM des_clases WHERE tipo = $1 AND aplica ORDER BY orden`, [tipo]);
+        throw fallo(400, 'Un ' + tipo + ' no puede ser "' + c + '". Las clases son: ' +
+            hay.map((x) => x.clase).join(', ') + '.');
+    }
+    return c;
+}
+
+/**
+ * La etiqueta, validada contra lo que admite el camino (112).
+ *
+ * Devuelve [tipo, origen] ya limpios. Si el camino no elige etiqueta, los dos
+ * vuelven null aunque el pedido traiga algo: no se guarda una eleccion que
+ * despues se va a ignorar.
+ */
+async function etiquetaValida(tipo, origen, empaqueTipo, empaqueOrigen) {
+    if (!tipo || !origen) return [null, null];
+    const { rows } = await consultar(
+        `SELECT permite, exige, nota FROM des_etiquetas_camino WHERE tipo = $1 AND origen = $2`,
+        [tipo, origen]);
+    const r = rows[0];
+    if (!r) return [null, null];
+    const permite = r.permite || [];
+    if (!permite.length) return [null, null];
+    const et = permite.includes(empaqueTipo) ? empaqueTipo : null;
+    const eo = ORIGENES.includes(empaqueOrigen) ? empaqueOrigen : null;
+    if (empaqueTipo && !et)
+        throw fallo(400, 'Un ' + tipo + ' ' + origen + ' no lleva etiqueta "' + empaqueTipo +
+            '". Admite: ' + permite.join(' o ') + '.' + (r.nota ? ' ' + r.nota : ''));
+    return [et, et ? eo : null];
+}
+
+/**
+ * Las clases de desarrollo de cada tipo, para ofrecerlas al abrir el proyecto.
+ */
+async function clasesDe() {
+    const { rows } = await consultar(
+        `SELECT tipo, clase, ayuda FROM des_clases WHERE aplica ORDER BY tipo, orden`);
+    const m = {};
+    for (const r of rows) (m[r.tipo] = m[r.tipo] || []).push({ clase: r.clase, ayuda: r.ayuda });
+    return m;
+}
+
+/**
+ * Que etiqueta admite cada camino (112).
+ *
+ * Antes esto estaba escrito en el codigo -- "solo los locales eligen" -- y eso
+ * dejaba crear un Estandar local sin etiqueta, que no existe, y no dejaba
+ * crear un Estandar importado con etiqueta, que si.
+ */
+async function etiquetasPorCamino() {
+    const { rows } = await consultar(
+        `SELECT tipo, origen, permite, exige, nota FROM des_etiquetas_camino
+          ORDER BY tipo, origen`);
+    const m = {};
+    for (const r of rows)
+        m[r.tipo + '|' + r.origen] = { permite: r.permite || [], exige: r.exige, nota: r.nota };
+    return m;
 }
 
 /**
@@ -270,14 +355,20 @@ async function temaHermano(b, id, tabla, campo) {
  */
 async function porPlantilla(p, cliente) {
     if (!p.tipo || !p.origen) return { dias: null, fecha: null, etapas: [], excluidos: [] };
-    const todas = await plantillaDe(p.tipo, p.origen, cliente);
+    const todas = await plantillaDe(p.tipo, p.origen, cliente, p.clase);
     /* Los temas opcionales que este proyecto no lleva se restan ANTES de
        calcular: si el molde no va, no tiene que ocupar un renglon del plan ni
        empujar la fecha. Una dependencia que apunte a un tema sacado se ignora
        sola -- conDesfaseResuelto no inventa fechas con lo que no existe. */
     const excluidos = excluidosValidos(p.temas_excluidos, todas);
     const base = excluidos.length ? todas.filter((e) => !excluidos.includes(e.etapa)) : todas;
-    const cadena = (p.origen === 'local')
+    /* Que el camino admita etiqueta ya no es "ser local" sino lo que diga
+       des_etiquetas_camino (112): el Estandar importado tambien elige. */
+    const { rows: reglaEt } = await (cliente ? cliente.query.bind(cliente) : consultar)(
+        `SELECT permite FROM des_etiquetas_camino WHERE tipo = $1 AND origen = $2`,
+        [p.tipo, p.origen]);
+    const admite = (reglaEt[0] && reglaEt[0].permite) || [];
+    const cadena = admite.includes(p.empaque_tipo)
         ? await cadenaEmpaqueDe(p.empaque_tipo, p.empaque_origen, cliente) : [];
     /* Las reglas que valen solo para esta variante de empaque (107) se aplican
        ANTES de meter la cadena: son del camino del producto, y lo que cambian
@@ -288,8 +379,8 @@ async function porPlantilla(p, cliente) {
        producto terminado importado no elige etiqueta pero igual lleva o no
        lleva fragancia. */
     const variantes = await variantesDe(p.tipo, p.origen,
-        p.origen === 'local' ? p.empaque_tipo : null,
-        p.origen === 'local' ? p.empaque_origen : null, cliente);
+        cadena.length ? p.empaque_tipo : null,
+        cadena.length ? p.empaque_origen : null, cliente);
     const etapas = conCadenaDeEmpaque(conVariante(base, variantes), cadena);
     const dias = duracionDe(etapas);
     return {
@@ -463,6 +554,13 @@ rutasDesarrollos.get('/sesion', leer, async (req, res, next) => {
                    pantalla. */
                 opcionales: await temasOpcionales(),
                 carriles: CARRILES,
+                /* La cuarta pregunta al abrir un proyecto (112): que clase de
+                   desarrollo es. Sale del catalogo, con su ayuda, asi que
+                   agregar una clase no necesita tocar la pantalla. */
+                clases: await clasesDe(),
+                /* Y que etiqueta admite cada camino, para no ofrecer lo que no
+                   existe ni esconder lo que si. */
+                etiquetas: await etiquetasPorCamino(),
                 roles,
             },
         });
@@ -475,6 +573,7 @@ rutasDesarrollos.post('/simular', leer, async (req, res, next) => {
         const p = {
             tipo: texto(req.body?.tipo, 20),
             origen: texto(req.body?.origen, 20),
+            clase: texto(req.body?.clase, 80) || null,
             maquila: booleano(req.body?.maquila),
             fecha_ingreso: aFecha(req.body?.fecha_ingreso),
             empaque_tipo: ['simple', 'complejo'].includes(req.body?.empaque_tipo) ? req.body.empaque_tipo : null,
@@ -598,6 +697,11 @@ rutasDesarrollos.post('/proyectos', cargar, async (req, res, next) => {
         const b = req.body || {};
         const nombre = texto(b.nombre, 200);
         if (!nombre) throw fallo(400, 'El proyecto necesita un nombre.');
+        const tipoPedido = TIPOS.includes(b.tipo) ? b.tipo : null;
+        const origenPedido = ORIGENES.includes(b.origen) ? b.origen : null;
+        const clasePedida = await claseValida(tipoPedido, b.clase);
+        const [etTipo, etOrigen] = await etiquetaValida(
+            tipoPedido, origenPedido, b.empaque_tipo, b.empaque_origen);
 
         const datos = {
             nombre,
@@ -606,10 +710,12 @@ rutasDesarrollos.post('/proyectos', cargar, async (req, res, next) => {
             origen: ORIGENES.includes(b.origen) ? b.origen : null,
             maquila: booleano(b.maquila),
             varia_activo: booleano(b.varia_activo),
-            // La variante de empaque solo aplica al producto terminado local:
-            // si el producto viene de afuera, el manufacturador se encarga.
-            empaque_tipo: ['simple', 'complejo'].includes(b.empaque_tipo) ? b.empaque_tipo : null,
-            empaque_origen: ORIGENES.includes(b.empaque_origen) ? b.empaque_origen : null,
+            // Que clase de desarrollo es (112): decide que plantilla se copia.
+            clase: clasePedida,
+            // Que etiqueta admite el camino sale de des_etiquetas_camino, no de
+            // "ser local": el Estandar importado tambien elige.
+            empaque_tipo: etTipo,
+            empaque_origen: etOrigen,
             // Los temas opcionales que este proyecto no lleva. Se filtran
             // contra la plantilla, asi que lo que no sea opcional se ignora.
             temas_excluidos: b.temas_excluidos,
@@ -645,7 +751,7 @@ rutasDesarrollos.post('/proyectos', cargar, async (req, res, next) => {
             ? plan.excluidos
             : ((datos.tipo && datos.origen)
                 ? excluidosValidos(datos.temas_excluidos,
-                                   await plantillaDe(datos.tipo, datos.origen))
+                                   await plantillaDe(datos.tipo, datos.origen, null, datos.clase))
                 : []);
 
         const creado = await enTransaccion(async (cliente) => {
@@ -654,8 +760,8 @@ rutasDesarrollos.post('/proyectos', cargar, async (req, res, next) => {
                    (nombre, marca, tipo, origen, maquila, varia_activo, fecha_ingreso,
                     fecha_objetivo, fecha_objetivo_actual, excepcion_motivo, linea, estado,
                     precio_posicion, costo_objetivo, forecast, notas, creado_por, creado_por_id,
-                    empaque_tipo, empaque_origen, temas_excluidos)
-                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
+                    empaque_tipo, empaque_origen, temas_excluidos, clase)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
                  RETURNING *`,
                 [datos.nombre, datos.marca, datos.tipo, datos.origen, datos.maquila,
                  datos.varia_activo, datos.fecha_ingreso, objetivo,
@@ -663,7 +769,7 @@ rutasDesarrollos.post('/proyectos', cargar, async (req, res, next) => {
                  datos.linea, falta.length ? 'Solicitud' : 'Desarrollo',
                  datos.precio_posicion, datos.costo_objetivo, datos.forecast, datos.notas,
                  quien(req), req.usuario?.id || null,
-                 datos.empaque_tipo, datos.empaque_origen, excluidos]
+                 datos.empaque_tipo, datos.empaque_origen, excluidos, datos.clase]
             );
             const p = rows[0];
             if (!falta.length) {
@@ -703,6 +809,7 @@ rutasDesarrollos.put('/proyectos/:id', cargar, async (req, res, next) => {
             origen: ORIGENES.includes(b.origen) ? b.origen : antes.origen,
             maquila: b.maquila === undefined ? antes.maquila : booleano(b.maquila),
             varia_activo: b.varia_activo === undefined ? antes.varia_activo : booleano(b.varia_activo),
+            clase: b.clase === undefined ? antes.clase : null,
             empaque_tipo: b.empaque_tipo === undefined ? antes.empaque_tipo
                 : (['simple', 'complejo'].includes(b.empaque_tipo) ? b.empaque_tipo : null),
             empaque_origen: b.empaque_origen === undefined ? antes.empaque_origen
@@ -718,13 +825,26 @@ rutasDesarrollos.put('/proyectos/:id', cargar, async (req, res, next) => {
             migracion: b.migracion === undefined ? antes.migracion : booleano(b.migracion),
         };
 
+        /* La clase y la etiqueta se validan contra el tipo y el origen que
+           quedan despues del cambio, no contra los que habia (112). */
+        datos.clase = b.clase === undefined
+            ? (antes.clase || null)
+            : await claseValida(datos.tipo, b.clase);
+        {
+            const [et, eo] = await etiquetaValida(datos.tipo, datos.origen,
+                datos.empaque_tipo, datos.empaque_origen);
+            datos.empaque_tipo = et;
+            datos.empaque_origen = eo;
+        }
+
         /* La lista de temas que no lleva se limpia contra la plantilla ANTES de
            compararla con la que estaba. Si no, un nombre que no existe o que no
            es opcional haria creer que la clasificacion cambio, y el proyecto se
            recalcularia de gusto. */
         datos.temas_excluidos = excluidosValidos(
             datos.temas_excluidos,
-            (datos.tipo && datos.origen) ? await plantillaDe(datos.tipo, datos.origen) : []);
+            (datos.tipo && datos.origen)
+                ? await plantillaDe(datos.tipo, datos.origen, null, datos.clase) : []);
 
         // La clasificacion manda sobre el plazo: si cambia, la fecha original
         // deja de ser la que corresponde. Se recalcula solo cuando el proyecto
@@ -734,6 +854,9 @@ rutasDesarrollos.put('/proyectos/:id', cargar, async (req, res, next) => {
             // La variante de empaque es parte de la clasificacion: cambia la
             // cadena mas larga del proyecto y con ella la fecha.
             datos.empaque_tipo !== antes.empaque_tipo || datos.empaque_origen !== antes.empaque_origen ||
+            // Y la clase decide QUE PLANTILLA se copia (112), asi que cambiarla
+            // es el cambio de clasificacion mas grande que hay.
+            datos.clase !== antes.clase ||
             // Sacar o poner un tema opcional -- el molde, el equipamiento --
             // cambia el plan y puede cambiar la fecha: es clasificacion.
             [...(datos.temas_excluidos || [])].sort().join('|') !==
@@ -754,13 +877,15 @@ rutasDesarrollos.put('/proyectos/:id', cargar, async (req, res, next) => {
                     precio_posicion = $10, costo_objetivo = $11, forecast = $12, notas = $13,
                     fecha_objetivo = $14, fecha_objetivo_actual = $15, migracion = $17,
                     empaque_tipo = $18, empaque_origen = $19, temas_excluidos = $20,
+                    clase = $21,
                     actualizado_en = now(), actualizado_por = $16
                   WHERE id = $1 RETURNING *`,
                 [id, datos.nombre, datos.marca, datos.tipo, datos.origen, datos.maquila,
                  datos.varia_activo, datos.fecha_ingreso, datos.linea, datos.precio_posicion,
                  datos.costo_objetivo, datos.forecast, datos.notas,
                  nuevaObjetivo, nuevaActual, quien(req), datos.migracion,
-                 datos.empaque_tipo, datos.empaque_origen, datos.temas_excluidos]
+                 datos.empaque_tipo, datos.empaque_origen, datos.temas_excluidos,
+                 datos.clase]
             );
             const p = r[0];
             // Si la clasificacion ahora exige entregables que antes no -- un

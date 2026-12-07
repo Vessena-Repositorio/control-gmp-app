@@ -421,6 +421,14 @@ function formAlta(){
     '</div>'+
     '<div id="sub-activo" hidden><label class="chk" style="margin-bottom:10px">'+
       '<input type="checkbox" id="f-activo"> Varía el activo de la fórmula (lleva estabilidad)</label></div>'+
+    /* La cuarta pregunta (112): adentro de un mismo tipo hay desarrollos que
+       casi no comparten nada. Un Estándar que compra producto terminado no
+       desarrolla fórmula; uno que cambia un activo lleva sesenta días de
+       fórmula y noventa de estabilidad. De acá sale QUÉ PLANTILLA se copia. */
+    '<div id="clase-bloque" hidden><h3>¿Qué clase de desarrollo es?</h3>'+
+      '<div class="ctx-help">De esto depende el plan entero, no un par de temas. '+
+        'Es lo que decide qué se pide, a quién y con qué plazos.</div>'+
+      '<div id="clase-lista" style="margin-bottom:12px"></div></div>'+
     '<h3>2 · Datos del proyecto</h3>'+
     '<div class="dos">'+
       '<label class="fd"><span>Nombre</span><input class="in" id="f-nom" placeholder="ej: Cristal Multiuso 750 ml"></label>'+
@@ -444,17 +452,17 @@ function formAlta(){
         'ni en el cálculo de la fecha.</div><div id="opc-lista"></div></div>'+
     /* El empaque es otra pregunta que el plazo del producto: un Simple local
        con etiqueta importada compleja puede tardar más que un Estándar local
-       con etiqueta simple. Solo aplica al producto terminado local: si el
-       producto viene de afuera, el manufacturador se encarga del empaque y
-       nosotros hacemos nada más que el arte. */
+       con etiqueta simple. Qué etiquetas admite cada camino —y si elegir una
+       es obligatorio— sale del catálogo (112) y no de "ser local": un Estándar
+       importado también elige, y un Estándar nunca lleva etiqueta compleja. */
     '<div id="emp-bloque" hidden><h3>Material de empaque</h3>'+
+      '<div class="ctx-help" id="emp-ayuda"></div>'+
       '<div class="ctx-help">De acá sale la cadena más larga del proyecto, y no depende del producto sino de la etiqueta. '+
         'El <b>complejo</b> lleva diseño, tipo de material, dimensional, solicitud de muestras y pruebas en máquina; '+
         'el <b>simple</b> es solo arte, porque el dimensional ya está: es otra etiqueta más de las que ya tenemos.</div>'+
       '<div class="dos">'+
         '<label class="fd"><span>Tipo de empaque</span><select class="in" id="f-etipo">'+
-          '<option value="">—</option><option value="simple">Simple (solo arte)</option>'+
-          '<option value="complejo">Complejo (desde cero, con pruebas)</option></select></label>'+
+          '<option value="">—</option></select></label>'+
         '<label class="fd"><span>Origen del empaque</span><select class="in" id="f-eori">'+
           '<option value="">—</option><option value="local">Local</option>'+
           '<option value="importado">Importado</option></select></label>'+
@@ -495,15 +503,56 @@ function formAlta(){
   const temasExcluidos=()=>[...document.querySelectorAll("#opc-lista [data-opc]")]
     .filter(c=>!c.checked).map(c=>c.dataset.opc);
 
+  /* Las clases del tipo elegido (112). Se redibujan solo al cambiar de tipo,
+     por lo mismo que los opcionales: si no, se le borra lo que acaba de
+     elegir. Si el tipo tiene una sola clase, queda elegida y no se pregunta. */
+  let claseTipo="";
+  const pintarClases=(t)=>{
+    if(t===claseTipo)return;
+    claseTipo=t;
+    const lista=(t&&CAT.clases&&CAT.clases[t])||[];
+    $("#clase-bloque").hidden=lista.length<2;
+    $("#clase-lista").innerHTML=lista.map((c,i)=>
+      '<label class="chk" style="display:block;margin-bottom:6px"><input type="radio" name="clase" value="'+esc(c.clase)+'"'+
+        (lista.length===1||i===0?" checked":"")+'> <b>'+esc(c.clase)+'</b>'+
+        (c.ayuda?'<div class="aviso-dato">'+esc(c.ayuda)+'</div>':"")+'</label>').join("");
+    $("#clase-lista").querySelectorAll("[name=clase]").forEach(r=>{r.onchange=recalc;});
+  };
+  const claseElegida=()=>{
+    const r=document.querySelector("#clase-lista [name=clase]:checked");
+    return r?r.value:null;
+  };
+
+  /* Qué etiquetas admite el camino. Antes el bloque se mostraba "si el
+     producto es local" y ofrecía siempre simple y compleja; ahora sale del
+     catálogo, así que no se puede elegir una combinación que no existe. */
+  let etiClave="";
+  const pintarEtiquetas=(t,ori)=>{
+    const clave=(t&&ori)?t+"|"+ori:"";
+    if(clave===etiClave)return;
+    etiClave=clave;
+    const r=(clave&&CAT.etiquetas&&CAT.etiquetas[clave])||{permite:[],exige:false};
+    const permite=r.permite||[];
+    $("#emp-bloque").hidden=!permite.length;
+    const nombres={simple:"Simple (solo arte)",complejo:"Complejo (desde cero, con pruebas)"};
+    $("#f-etipo").innerHTML='<option value="">—</option>'+
+      permite.map(x=>'<option value="'+esc(x)+'">'+esc(nombres[x]||x)+'</option>').join("");
+    if(permite.length===1)$("#f-etipo").value=permite[0];
+    const ayuda=$("#emp-ayuda");
+    if(ayuda)ayuda.innerHTML=(r.exige?'<b>Este camino siempre lleva etiqueta.</b> ':"")+
+      (r.nota?esc(r.nota):"");
+  };
+
   const recalc=async()=>{
     const ori=$("#f-ori").value,ing=$("#f-ing").value,maq=$("#f-maq").checked;
-    // La variante de empaque solo se pregunta si el producto es local.
-    $("#emp-bloque").hidden=(ori!=="local");
+    pintarClases(tipo);
+    pintarEtiquetas(tipo,ori);
     pintarOpcionales(tipo,ori);
     if(!tipo||!ori||!ing){$("#calc").className="ctx-help";
       $("#calc").textContent="Elegí tipo, origen y fecha de ingreso y te muestro la fecha que sale del cálculo.";return;}
     try{
-      const r=await api("/simular",{method:"POST",body:JSON.stringify({tipo,origen:ori,maquila:maq,fecha_ingreso:ing,
+      const r=await api("/simular",{method:"POST",body:JSON.stringify({tipo,origen:ori,clase:claseElegida(),
+        maquila:maq,fecha_ingreso:ing,
         empaque_tipo:$("#f-etipo").value||null,empaque_origen:$("#f-eori").value||null,
         temas_excluidos:temasExcluidos()})});
       if(!r.fecha_objetivo){$("#calc").className="ctx-help warn";
@@ -565,7 +614,7 @@ function formAlta(){
   $("#b-crear").onclick=async()=>{
     const cuerpo={
       nombre:$("#f-nom").value,marca:$("#f-mar").value,tipo:tipo||null,
-      origen:$("#f-ori").value||null,maquila:$("#f-maq").checked,
+      origen:$("#f-ori").value||null,clase:claseElegida(),maquila:$("#f-maq").checked,
       varia_activo:$("#f-activo")?$("#f-activo").checked:false,
       empaque_tipo:$("#f-etipo").value||null,empaque_origen:$("#f-eori").value||null,
       temas_excluidos:temasExcluidos(),
