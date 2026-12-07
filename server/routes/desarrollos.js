@@ -161,15 +161,21 @@ async function cadenaEmpaqueDe(tipo, origen, cliente) {
  * encima.
  */
 async function variantesDe(tipo, origen, empaqueTipo, empaqueOrigen, cliente) {
-    if (!tipo || !origen || !empaqueTipo || !empaqueOrigen) return [];
+    if (!tipo || !origen) return [];
     const q = cliente ? cliente.query.bind(cliente) : consultar;
+    /* Una regla declara hasta dos condiciones y las dos son opcionales (111):
+       la etiqueta que eligio el proyecto y un tema opcional que lleve. Las que
+       estan en NULL no condicionan. La de `si_lleva` no se filtra aca sino en
+       conVariante(), que es quien tiene la lista de temas ya sin los
+       excluidos: ahi "lo lleva" es simplemente "el tema esta en el plan". */
     const { rows } = await q(
         `SELECT etapa, dias, bloque, offset_dias, depende_de, empieza_con,
-                termina_con, pronto_para, nota
+                termina_con, pronto_para, si_lleva, nota
            FROM des_plantillas_variante
           WHERE tipo = $1 AND origen = $2
-            AND empaque_tipo = $3 AND empaque_origen = $4`,
-        [tipo, origen, empaqueTipo, empaqueOrigen]
+            AND (empaque_tipo   IS NULL OR empaque_tipo   = $3)
+            AND (empaque_origen IS NULL OR empaque_origen = $4)`,
+        [tipo, origen, empaqueTipo || null, empaqueOrigen || null]
     );
     return rows;
 }
@@ -185,7 +191,13 @@ async function variantesDe(tipo, origen, empaqueTipo, empaqueOrigen, cliente) {
  */
 function conVariante(etapas, variantes) {
     if (!variantes || !variantes.length) return etapas;
-    const porEtapa = new Map(variantes.map((v) => [v.etapa, v]));
+    /* `si_lleva` nombra un tema opcional: la regla vale solo si el proyecto lo
+       lleva, y eso es exactamente que el tema este en esta lista, que ya viene
+       sin los excluidos. Si no esta, la regla no se aplica -- igual que una
+       dependencia colgada, que el motor ignora sola. */
+    const hay = new Set(etapas.map((e) => e.etapa));
+    const aplican = variantes.filter((v) => !v.si_lleva || hay.has(v.si_lleva));
+    const porEtapa = new Map(aplican.map((v) => [v.etapa, v]));
     return etapas.map((e) => {
         const v = porEtapa.get(e.etapa);
         if (!v) return e;
@@ -271,8 +283,13 @@ async function porPlantilla(p, cliente) {
        ANTES de meter la cadena: son del camino del producto, y lo que cambian
        -- cuando arranca el costeo, por ejemplo -- tiene que estar resuelto para
        cuando se calculen los desfases. */
-    const variantes = (p.origen === 'local')
-        ? await variantesDe(p.tipo, p.origen, p.empaque_tipo, p.empaque_origen, cliente) : [];
+    /* Las reglas se piden SIEMPRE, no solo cuando hay etiqueta: desde la 111
+       una regla puede depender de un tema opcional y no de la etiqueta, y el
+       producto terminado importado no elige etiqueta pero igual lleva o no
+       lleva fragancia. */
+    const variantes = await variantesDe(p.tipo, p.origen,
+        p.origen === 'local' ? p.empaque_tipo : null,
+        p.origen === 'local' ? p.empaque_origen : null, cliente);
     const etapas = conCadenaDeEmpaque(conVariante(base, variantes), cadena);
     const dias = duracionDe(etapas);
     return {

@@ -1359,7 +1359,9 @@ async function vPlant(){
   const selVar=(marca,v,d)=>{
     const r=VREL[marca];
     const cam=(d.caminos||[]).find(c=>c.tipo===v.tipo&&c.origen===v.origen);
-    const cad=(d.empaques||[]).find(c=>c.tipo===v.empaque_tipo&&c.origen===v.empaque_origen);
+    /* Sin etiqueta declarada no se sabe qué cadena va a entrar, así que solo
+       se ofrecen los temas del camino. */
+    const cad=v.empaque_tipo?(d.empaques||[]).find(c=>c.tipo===v.empaque_tipo&&c.origen===v.empaque_origen):null;
     const nn=[...new Set([...((cam&&cam.etapas)||[]).map(x=>x.etapa),
                           ...((cad&&cad.etapas)||[]).map(x=>x.etapa)])].filter(n=>n!==v.etapa);
     return '<select class="in" style="width:150px" data-'+marca+'="'+v.id+'" title="'+r.tit+'">'+
@@ -1510,17 +1512,20 @@ async function vPlant(){
        pero nadie sabría que existen hasta abrir un proyecto y ver una fecha
        distinta de la que esperaba. */
     ((d.variantes||[]).length
-      ? '<h1 class="pag" style="margin-top:22px">Reglas según la etiqueta</h1>'+
-        '<p class="pag-sub">Un mismo camino puede comportarse distinto según la <b>variante de empaque</b> que elija el proyecto: '+
-          'dos Complejos locales, uno con etiqueta simple importada y otro con etiqueta compleja local, comparten plantilla y no '+
-          'necesariamente costean en el mismo momento. Estas reglas se aplican <b>encima</b> de la plantilla cuando el proyecto '+
-          'elige esa etiqueta.<br>'+
+      ? '<h1 class="pag" style="margin-top:22px">Reglas que no valen siempre</h1>'+
+        '<p class="pag-sub">Un mismo camino puede comportarse distinto según lo que el proyecto decida: la <b>etiqueta</b> que elige, '+
+          'o un <b>tema opcional</b> que lleve o no lleve. Dos Complejos locales comparten plantilla y no necesariamente costean en el '+
+          'mismo momento, ni compran la materia prima en el mismo plazo. Estas reglas se aplican <b>encima</b> de la plantilla cuando '+
+          'se cumple la condición que declaran.<br>'+
           'Los <b>días</b> y las <b>relaciones</b> se corrigen acá. Para <b>agregar o quitar</b> una regla hace falta una migración: '+
           'decímelo y la hago.</p>'+
         (d.variantes||[]).map(v=>
           '<div class="card"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:baseline">'+
+            /* Las dos condiciones son opcionales: una regla puede depender de
+               la etiqueta, de un tema opcional, o de las dos. */
             '<b style="font-size:15px">'+esc(v.tipo==="Estandar"?"Estándar":v.tipo)+' '+esc(v.origen)+
-              ' <span class="nota">con etiqueta</span> '+esc(v.empaque_tipo)+' '+esc(v.empaque_origen)+'</b>'+
+              (v.empaque_tipo?' <span class="nota">con etiqueta</span> '+esc(etiq(v.empaque_tipo,v.empaque_origen)):'')+
+              (v.si_lleva?' <span class="nota">si lleva</span> '+esc(v.si_lleva):'')+'</b>'+
             '<span class="nota">cambia <b>'+esc(v.etapa)+'</b></span></div>'+
           (v.nota?'<div class="aviso-dato" style="margin-top:8px">'+esc(v.nota)+'</div>':"")+
           '<div class="tar"><div style="flex:1">'+esc(v.etapa)+
