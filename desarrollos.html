@@ -466,7 +466,14 @@ function formAlta(){
         '<label class="fd"><span>Origen del empaque</span><select class="in" id="f-eori">'+
           '<option value="">—</option><option value="local">Local</option>'+
           '<option value="importado">Importado</option></select></label>'+
-      '</div></div>'+
+      '</div>'+
+      /* El formato de la etiqueta (117). Solo se pregunta donde la cadena
+         ofrece más de uno: hoy, la etiqueta local de un Simple, donde una
+         autoadhesiva trae el clisé incluido y una wrap around no. */
+      '<label class="fd" id="f-evar-campo" hidden style="margin-top:10px"><span>Formato de la etiqueta</span>'+
+        '<select class="in" id="f-evar"><option value="">—</option></select>'+
+        '<div class="aviso-dato" id="f-evar-ayuda"></div></label>'+
+      '</div>'+
     '<h3>3 · Lo que define Comercial</h3>'+
     '<div class="ctx-help" style="margin-bottom:10px">Sin esto el proyecto no recibe fecha y queda en Solicitud. '+
       'En 2026 cuatro proyectos avanzaron hasta sensoriales sin precio definido, porque Calidad no sabía contra qué costo trabajaba.</div>'+
@@ -543,10 +550,29 @@ function formAlta(){
       (r.nota?esc(r.nota):"");
   };
 
+  /* Los formatos que ofrece la cadena elegida. La clave lleva el tipo de
+     producto porque una misma etiqueta no se arma igual en todos los caminos:
+     en el Complejo el arte va adentro de la cadena y en el Simple es un tema
+     aparte (117). */
+  let varClave="";
+  const pintarFormatos=(t,et,eo)=>{
+    const clave=[t,et,eo].join("|");
+    if(clave===varClave)return;
+    varClave=clave;
+    const F=CAT.formatos||{};
+    const lista=(et&&eo)?((F[et+"|"+eo+"|"+t]||F[et+"|"+eo+"|"]||[])):[];
+    $("#f-evar-campo").hidden=lista.length<2;
+    $("#f-evar").innerHTML=lista.map((x,i)=>
+      '<option value="'+esc(x)+'"'+(i===0?" selected":"")+'>'+esc(x)+'</option>').join("");
+    $("#f-evar-ayuda").textContent=lista.length<2?"":
+      "La autoadhesiva trae el clisé incluido; la wrap around lo lleva aparte y tarda más.";
+  };
+
   const recalc=async()=>{
     const ori=$("#f-ori").value,ing=$("#f-ing").value,maq=$("#f-maq").checked;
     pintarClases(tipo);
     pintarEtiquetas(tipo,ori);
+    pintarFormatos(tipo,$("#f-etipo").value,$("#f-eori").value);
     pintarOpcionales(tipo,ori);
     if(!tipo||!ori||!ing){$("#calc").className="ctx-help";
       $("#calc").textContent="Elegí tipo, origen y fecha de ingreso y te muestro la fecha que sale del cálculo.";return;}
@@ -554,6 +580,7 @@ function formAlta(){
       const r=await api("/simular",{method:"POST",body:JSON.stringify({tipo,origen:ori,clase:claseElegida(),
         maquila:maq,fecha_ingreso:ing,
         empaque_tipo:$("#f-etipo").value||null,empaque_origen:$("#f-eori").value||null,
+        empaque_variante:$("#f-evar").value||null,
         temas_excluidos:temasExcluidos()})});
       if(!r.fecha_objetivo){$("#calc").className="ctx-help warn";
         $("#calc").textContent="No hay plantilla cargada para "+tipo+" "+ori+". Cargala en la pantalla Plantillas.";return;}
@@ -607,7 +634,7 @@ function formAlta(){
     $("#sub-activo").hidden=tipo!=="Estandar";
     recalc();
   });
-  ["f-ori","f-ing","f-etipo","f-eori"].forEach(id=>$("#"+id).onchange=recalc);
+  ["f-ori","f-ing","f-etipo","f-eori","f-evar"].forEach(id=>$("#"+id).onchange=recalc);
   $("#f-maq").onchange=recalc;
   $("#f-exc").onchange=e=>{$("#exc-campos").hidden=!e.target.checked;};
 
@@ -617,6 +644,7 @@ function formAlta(){
       origen:$("#f-ori").value||null,clase:claseElegida(),maquila:$("#f-maq").checked,
       varia_activo:$("#f-activo")?$("#f-activo").checked:false,
       empaque_tipo:$("#f-etipo").value||null,empaque_origen:$("#f-eori").value||null,
+      empaque_variante:$("#f-evar").value||null,
       temas_excluidos:temasExcluidos(),
       fecha_ingreso:$("#f-ing").value||null,linea:$("#f-lin2").value||null,
       precio_posicion:$("#f-pre").value,costo_objetivo:$("#f-cos").value,
