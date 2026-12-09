@@ -533,13 +533,17 @@ function formAlta(){
   /* Qué etiquetas admite el camino. Antes el bloque se mostraba "si el
      producto es local" y ofrecía siempre simple y compleja; ahora sale del
      catálogo, así que no se puede elegir una combinación que no existe. */
-  let etiClave="";
+  let etiClave="",caminoImposible=false;
   const pintarEtiquetas=(t,ori)=>{
     const clave=(t&&ori)?t+"|"+ori:"";
     if(clave===etiClave)return;
     etiClave=clave;
     const r=(clave&&CAT.etiquetas&&CAT.etiquetas[clave])||{permite:[],exige:false};
     const permite=r.permite||[];
+    /* Un camino que exige etiqueta y no admite ninguna no existe: así se
+       retiró el Complejo importado (123). Se dice acá, al elegir, y no al
+       guardar. */
+    caminoImposible=!!(r.exige&&!permite.length);
     $("#emp-bloque").hidden=!permite.length;
     const nombres={simple:"Simple (solo arte)",complejo:"Complejo (desde cero, con pruebas)"};
     $("#f-etipo").innerHTML='<option value="">—</option>'+
@@ -574,6 +578,9 @@ function formAlta(){
     pintarEtiquetas(tipo,ori);
     pintarFormatos(tipo,$("#f-etipo").value,$("#f-eori").value);
     pintarOpcionales(tipo,ori);
+    if(caminoImposible){$("#calc").className="ctx-help warn";
+      $("#calc").innerHTML='<b>Esta combinación no se puede abrir.</b> '+
+        esc((CAT.etiquetas&&CAT.etiquetas[tipo+"|"+ori]||{}).nota||"");return;}
     if(!tipo||!ori||!ing){$("#calc").className="ctx-help";
       $("#calc").textContent="Elegí tipo, origen y fecha de ingreso y te muestro la fecha que sale del cálculo.";return;}
     try{
@@ -639,6 +646,10 @@ function formAlta(){
   $("#f-exc").onchange=e=>{$("#exc-campos").hidden=!e.target.checked;};
 
   $("#b-crear").onclick=async()=>{
+    /* El servidor también lo rechaza; acá se dice antes de escribir todo lo
+       demás, que es lo que pidió Claudia: bloquearla al crearla (123). */
+    if(caminoImposible){
+      aviso("Un "+tipo+" "+$("#f-ori").value+" no es una combinación que se pueda abrir.","bad");return;}
     const cuerpo={
       nombre:$("#f-nom").value,marca:$("#f-mar").value,tipo:tipo||null,
       origen:$("#f-ori").value||null,clase:claseElegida(),maquila:$("#f-maq").checked,

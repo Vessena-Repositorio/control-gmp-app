@@ -84,8 +84,14 @@ function aPantalla(p) {
  * trabaja, asi que Calidad no puede elegir material ni formular. En 2026
  * cuatro proyectos llegaron hasta sensoriales sin precio definido.
  */
-function loQueFaltaParaAbrir(p) {
+function loQueFaltaParaAbrir(p, reglasEt) {
     const falta = [];
+    /* Si el camino exige etiqueta y todavia no se eligio, el proyecto no se
+       abre: la cadena del empaque es la que manda la fecha en la mitad de los
+       caminos (123). No se rechaza al guardar -- un proyecto puede quedar en
+       Solicitud a medio llenar -- pero no pasa a Desarrollo. */
+    const r = reglasEt && p.tipo && p.origen ? reglasEt[p.tipo + '|' + p.origen] : null;
+    if (r && r.exige && !p.empaque_tipo) falta.push('material de empaque');
     if (!p.precio_posicion && !p.costo_objetivo && !p.forecast) {
         falta.push('posicionamiento de precio, costo objetivo y forecast');
     }
@@ -156,6 +162,14 @@ async function etiquetaValida(tipo, origen, empaqueTipo, empaqueOrigen) {
     const r = rows[0];
     if (!r) return [null, null];
     const permite = r.permite || [];
+    /* Exigir etiqueta sin admitir ninguna es decir que la combinacion no
+       existe. Asi se retiro el Complejo importado (123): la regla escrita es
+       "un Complejo siempre elige etiqueta", y que el importado se caiga es la
+       consecuencia, no una marca aparte. Se bloquea al crear, no se avisa
+       despues. */
+    if (r.exige && !permite.length)
+        throw fallo(400, 'Un ' + tipo + ' ' + origen + ' no es una combinación que se pueda abrir.' +
+            (r.nota ? ' ' + r.nota : ''));
     if (!permite.length) return [null, null];
     const et = permite.includes(empaqueTipo) ? empaqueTipo : null;
     const eo = ORIGENES.includes(empaqueOrigen) ? empaqueOrigen : null;
@@ -174,6 +188,20 @@ async function clasesDe() {
     const m = {};
     for (const r of rows) (m[r.tipo] = m[r.tipo] || []).push({ clase: r.clase, ayuda: r.ayuda });
     return m;
+}
+
+/**
+ * Las reglas de etiqueta, guardadas un minuto.
+ *
+ * Son seis filas que no cambian casi nunca y que ahora se miran en CADA ficha
+ * de la lista, para saber si al proyecto le falta elegir etiqueta (123). Sin
+ * esto serian seis consultas iguales por pantalla.
+ */
+let cacheEtiquetas = { en: 0, mapa: null };
+async function reglasEtiqueta() {
+    if (cacheEtiquetas.mapa && Date.now() - cacheEtiquetas.en < 60000) return cacheEtiquetas.mapa;
+    cacheEtiquetas = { en: Date.now(), mapa: await etiquetasPorCamino() };
+    return cacheEtiquetas.mapa;
 }
 
 /**
@@ -519,7 +547,7 @@ async function contexto(ids) {
 }
 
 /** Le agrega a un proyecto lo que se calcula: hitos, semaforo, proximo hito. */
-function resolver(p, tareas, decisiones, componentes, hoy, etapas) {
+function resolver(p, tareas, decisiones, componentes, hoy, etapas, reglasEt) {
     /* Los proyectos abiertos desde la 086 corren por plantilla: sus hitos son
        los bloques, con estado propio. Los anteriores no tienen etapas, asi que
        siguen con los hitos de la cadena de empaque. Convivir es a proposito:
@@ -561,7 +589,7 @@ function resolver(p, tareas, decisiones, componentes, hoy, etapas) {
         componentes: (componentes || []).map((c) => ({ id: c.id, nombre: c.nombre,
                                                        estado: c.estado })),
         aviso_linea: avisoLinea(p, hoy),
-        falta_para_abrir: loQueFaltaParaAbrir(p),
+        falta_para_abrir: loQueFaltaParaAbrir(p, reglasEt),
     };
 }
 
@@ -692,11 +720,12 @@ rutasDesarrollos.get('/proyectos', leer, async (_req, res, next) => {
         const { rows } = await consultar(`SELECT * FROM des_proyectos ORDER BY id`);
         const proyectos = rows.map(aPantalla);
         const ctx = await contexto(proyectos.map((p) => p.id));
+        const reglasEt = await reglasEtiqueta();
         res.json({
             ok: true,
             hoy,
             proyectos: proyectos.map((p) => resolver(
-                p, ctx.tareas.get(p.id), ctx.decisiones.get(p.id), ctx.componentes.get(p.id), hoy, ctx.etapas.get(p.id))),
+                p, ctx.tareas.get(p.id), ctx.decisiones.get(p.id), ctx.componentes.get(p.id), hoy, ctx.etapas.get(p.id), reglasEt)),
         });
     } catch (err) { next(err); }
 });
@@ -721,7 +750,7 @@ rutasDesarrollos.get('/proyectos/:id', leer, async (req, res, next) => {
         ]);
         res.json({
             ok: true, hoy,
-            proyecto: resolver(p, tareas, ctx.decisiones.get(id), ctx.componentes.get(id), hoy, ctx.etapas.get(id)),
+            proyecto: resolver(p, tareas, ctx.decisiones.get(id), ctx.componentes.get(id), hoy, ctx.etapas.get(id), await reglasEtiqueta()),
             etapas: ctx.etapas.get(id) || [],
             tareas,
             reprogramaciones: reprog.rows.map((r) => ({
@@ -774,7 +803,7 @@ rutasDesarrollos.post('/proyectos', cargar, async (req, res, next) => {
             notas: texto(b.notas, 4000),
         };
 
-        const falta = loQueFaltaParaAbrir(datos);
+        const falta = loQueFaltaParaAbrir(datos, await reglasEtiqueta());
         // La fecha sale de la plantilla: suma de bloques, con las etapas de
         // cada bloque corriendo en paralelo.
         const plan = falta.length ? { dias: null, fecha: null, etapas: [] } : await porPlantilla(datos);
@@ -978,7 +1007,7 @@ rutasDesarrollos.post('/proyectos/:id/abrir', cargar, async (req, res, next) => 
         const { rows } = await consultar(`SELECT * FROM des_proyectos WHERE id = $1`, [id]);
         if (!rows.length) throw fallo(404, 'No existe ese proyecto.');
         const p = aPantalla(rows[0]);
-        const falta = loQueFaltaParaAbrir(p);
+        const falta = loQueFaltaParaAbrir(p, await reglasEtiqueta());
         if (falta.length) throw fallo(400, 'Todavía falta: ' + falta.join(', ') + '.');
 
         const plan = await porPlantilla(p);
