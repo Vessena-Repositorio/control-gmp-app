@@ -228,6 +228,10 @@ export function conCadenaDeEmpaque(etapasProducto, cadenaEmpaque) {
         pronto_para: e.pronto_para || null,
         aplica: true,
         deEmpaque: true,
+        // El tope de retrabajos viaja con el tema de la cadena (124): los dos
+        // que se pueden rehacer -- muestras de material y pruebas en maquina
+        // -- viven aca y no en el camino del producto.
+        retrabajos_max: Number(e.retrabajos_max) || 0,
         // Toda la cadena es del carril del empaque (migración 099).
         carril: e.carril || 'Arte y empaque',
     }));
@@ -238,6 +242,37 @@ export function conCadenaDeEmpaque(etapasProducto, cadenaEmpaque) {
         .flatMap((e) => (e === tema ? expandida : (sobran.has(e) ? [] : [e])))
         .sort((a, b) => a.bloque - b.bloque || a.orden - b.orden)
         .map((e, i) => ({ ...e, orden: i + 1 }));
+}
+
+/**
+ * Los dias que ocupa cada tema en ESTE proyecto, no en la plantilla (124).
+ *
+ * Dos cosas pueden apartar a un proyecto de su plantilla sin que la plantilla
+ * cambie:
+ *
+ *   retrabajo    el tema se rehizo. "Al activarlo, el item vuelve a correr la
+ *                misma cantidad de dias que tiene asignada. No es un plazo
+ *                aparte ni un porcentaje" (Claudia, 09/12/2026). Asi que son
+ *                los dias por (1 + cuantas veces se rehizo).
+ *   dias_manual  alguien le puso otra duracion a mano.
+ *
+ * El retrabajo se aplica SOBRE la duracion manual si hay las dos: si el tema
+ * dura 20 dias porque alguien lo escribio asi, rehacerlo son otros 20.
+ *
+ * Esto corre ANTES de resolver las fechas, asi que todo lo que depende del
+ * tema se corre solo. Es lo que pide A.1: cualquier cambio redibuja el Gantt.
+ */
+export function conAjustesDelProyecto(etapas, ajustes) {
+    if (!ajustes || !ajustes.size) return etapas;
+    return etapas.map((e) => {
+        const a = ajustes.get(e.etapa);
+        if (!a) return e;
+        const propios = Number(e.dias) || 0;
+        const base = (a.dias_manual === null || a.dias_manual === undefined)
+            ? propios : Number(a.dias_manual);
+        const veces = Math.max(0, Number(a.retrabajos) || 0);
+        return { ...e, dias_base: base, retrabajos: veces, dias: base * (1 + veces) };
+    });
 }
 
 /** Dias que tarda el proyecto completo segun su plantilla. */
@@ -288,6 +323,12 @@ export function etapasConFecha(ingreso, etapas) {
                 // De qué trabajo es el tema. Solo agrupa; no entra en el
                 // cálculo (migración 099).
                 carril: e.carril || 'Común',
+                // El retrabajo (124): cuántas veces se puede rehacer este
+                // tema, cuántas se rehizo, y los días que tenía antes de
+                // rehacerlo. `dias` ya viene multiplicado.
+                retrabajos_max: Number(e.retrabajos_max) || 0,
+                retrabajos: Number(e.retrabajos) || 0,
+                dias_base: e.dias_base === undefined ? dias : Number(e.dias_base),
                 fecha_inicio: sumarDias(ingreso, b.desde + offset),
                 fecha_fin: sumarDias(ingreso, b.desde + offset + dias),
             };

@@ -30,6 +30,7 @@ import {
     TIPOS_DECISION, FASES, CARRILES, TOPES_PROPIOS, ARTE_MESES, tareasDe, plazoDe, fechaObjetivoCalculada,
     hitosDe, hitosDeEtapas, semaforoDe, avisoLinea, diasEntre, mesDe,
     bloquesDe, duracionDe, etapasConFecha, sumarDias, conCadenaDeEmpaque, conDesfaseResuelto,
+    conAjustesDelProyecto,
 } from '../lib/desarrollos-reglas.js';
 
 export const rutasDesarrollos = Router();
@@ -113,7 +114,7 @@ function loQueFaltaParaAbrir(p, reglasEt) {
 async function plantillaDe(tipo, origen, cliente, clase) {
     const q = cliente ? cliente.query.bind(cliente) : consultar;
     const { rows } = await q(
-        `SELECT orden, bloque, etapa, dias, aplica, rol, offset_dias, es_empaque, depende_de, opcional, carril, termina_con, empieza_con, pronto_para, clase
+        `SELECT orden, bloque, etapa, dias, aplica, rol, offset_dias, es_empaque, depende_de, opcional, carril, termina_con, empieza_con, pronto_para, clase, retrabajos_max
            FROM des_plantillas
           WHERE tipo = $1 AND origen = $2 AND aplica
             AND clase = COALESCE($3, (SELECT c.clase FROM des_clases c
@@ -188,6 +189,21 @@ async function clasesDe() {
     const m = {};
     for (const r of rows) (m[r.tipo] = m[r.tipo] || []).push({ clase: r.clase, ayuda: r.ayuda });
     return m;
+}
+
+/**
+ * Un producto de verdad por combinacion (125), para mostrarlo al elegir.
+ *
+ * Se manda la lista entera a la pantalla y ella elige cual: son trece filas y
+ * el que abre el proyecto va cambiando de opcion mientras mira. Pedirlo al
+ * servidor en cada click seria una consulta por tecla.
+ */
+async function ejemplosDe() {
+    const { rows } = await consultar(
+        `SELECT tipo, origen, clase, empaque_tipo, empaque_origen, variante, ejemplo
+           FROM des_ejemplos WHERE aplica
+          ORDER BY tipo, origen, clase`);
+    return rows;
 }
 
 /**
@@ -270,7 +286,7 @@ async function cadenaEmpaqueDe(tipo, origen, cliente, tipoProducto, variante) {
     const q = cliente ? cliente.query.bind(cliente) : consultar;
     const { rows } = await q(
         `SELECT orden, etapa, dias, aplica, depende_de, carril, termina_con,
-                empieza_con, pronto_para, tipo_producto, variante
+                empieza_con, pronto_para, tipo_producto, variante, retrabajos_max
            FROM des_plantillas_empaque
           WHERE tipo = $1 AND origen = $2 AND aplica
             AND (tipo_producto IS NULL OR tipo_producto = $3)
@@ -421,7 +437,7 @@ async function temaHermano(b, id, tabla, campo) {
  * cambia por la cadena de esa variante. El producto terminado importado no
  * elige: el manufacturador se encarga del empaque.
  */
-async function porPlantilla(p, cliente) {
+async function porPlantilla(p, cliente, ajustes) {
     if (!p.tipo || !p.origen) return { dias: null, fecha: null, etapas: [], excluidos: [] };
     const todas = await plantillaDe(p.tipo, p.origen, cliente, p.clase);
     /* Los temas opcionales que este proyecto no lleva se restan ANTES de
@@ -450,7 +466,12 @@ async function porPlantilla(p, cliente) {
     const variantes = await variantesDe(p.tipo, p.origen,
         cadena.length ? p.empaque_tipo : null,
         cadena.length ? p.empaque_origen : null, cliente);
-    const etapas = conCadenaDeEmpaque(conVariante(base, variantes), cadena);
+    /* Lo que este proyecto tiene distinto de su plantilla -- retrabajos y
+       duraciones puestas a mano -- se aplica al final, sobre el plan ya
+       armado, y por eso alcanza con recalcular para que el Gantt entero se
+       corra solo (124, A.1 y A.2). */
+    const etapas = conAjustesDelProyecto(
+        conCadenaDeEmpaque(conVariante(base, variantes), cadena), ajustes);
     const dias = duracionDe(etapas);
     return {
         dias,
@@ -465,17 +486,88 @@ async function crearEtapas(cliente, proyecto, etapasPlantilla) {
     const conFecha = etapasConFecha(proyecto.fecha_ingreso, etapasPlantilla);
     for (const e of conFecha) {
         await cliente.query(
-            `INSERT INTO des_proyecto_etapas (proyecto_id, orden, bloque, etapa, dias, fecha_inicio, fecha_fin, offset_dias, carril, pronto_para)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+            `INSERT INTO des_proyecto_etapas (proyecto_id, orden, bloque, etapa, dias, fecha_inicio, fecha_fin, offset_dias, carril, pronto_para, retrabajos_max)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
              ON CONFLICT (proyecto_id, orden) DO NOTHING`,
             /* El compromiso se guarda con la etapa (106). La holgura NO: sale
                de las dos fechas guardadas cada vez que se lee, asi que si
                alguien corre una etapa a mano el aviso se entera. */
             [proyecto.id, e.orden, e.bloque, e.etapa, e.dias, e.fecha_inicio, e.fecha_fin,
-             e.offset_dias || 0, e.carril || 'Común', e.pronto_para || null]
+             e.offset_dias || 0, e.carril || 'Común', e.pronto_para || null,
+             /* El tope de retrabajos se copia el dia de la apertura (124): si
+                manana la plantilla le saca el boton a un tema, el proyecto que
+                ya lo estaba usando no se queda a mitad de camino. */
+             e.retrabajos_max || 0]
         );
     }
     return conFecha.length;
+}
+
+/**
+ * Lo que este proyecto tiene distinto de su plantilla, por nombre de tema.
+ *
+ * Se busca por NOMBRE y no por `orden` a proposito: el orden se renumera cada
+ * vez que se arma el plan -- la cadena de empaque entra con decimales y
+ * despues se renumera todo -- asi que un tema puede cambiar de numero sin que
+ * nadie lo haya tocado. El nombre, dentro de un plan, es unico.
+ */
+async function ajustesDe(proyectoId, cliente) {
+    const q = cliente ? cliente.query.bind(cliente) : consultar;
+    const { rows } = await q(
+        `SELECT etapa, retrabajos, dias_manual FROM des_proyecto_etapas
+          WHERE proyecto_id = $1 AND (retrabajos > 0 OR dias_manual IS NOT NULL)`,
+        [proyectoId]);
+    const m = new Map();
+    for (const r of rows) m.set(r.etapa, { retrabajos: r.retrabajos, dias_manual: r.dias_manual });
+    return m;
+}
+
+/**
+ * Vuelve a correr el calendario del proyecto y reescribe sus etapas (A.1).
+ *
+ * "Cualquier modificacion en un item -- cambiar su duracion, activar un boton
+ * de retrabajo o responder un condicional -- tiene que redibujar el Gantt del
+ * proyecto automaticamente" (Claudia, 09/12/2026).
+ *
+ * El plan se arma de nuevo desde la plantilla y se le aplican los ajustes del
+ * proyecto; lo que ya estaba cargado a mano en cada etapa -- estado, fecha en
+ * que se hizo, comentario -- NO se toca: solo se reescriben las fechas, los
+ * dias y el lugar en el plan.
+ *
+ * Lo que tampoco se toca es `fecha_objetivo_actual`, que es el compromiso. Un
+ * retrabajo corre la liberacion que sale del calculo y eso se ve en el acto;
+ * mover el compromiso sigue siendo una reprogramacion, con su motivo, que es
+ * de lo que vive el modulo.
+ */
+async function recalcularEtapas(cliente, proyecto) {
+    const ajustes = await ajustesDe(proyecto.id, cliente);
+    const plan = await porPlantilla(proyecto, cliente, ajustes);
+    if (!plan.etapas.length || !proyecto.fecha_ingreso) return null;
+    const conFecha = etapasConFecha(proyecto.fecha_ingreso, plan.etapas);
+    for (const e of conFecha) {
+        const { rowCount } = await cliente.query(
+            `UPDATE des_proyecto_etapas
+                SET orden = $3, bloque = $4, dias = $5, fecha_inicio = $6, fecha_fin = $7,
+                    offset_dias = $8, carril = $9, pronto_para = $10,
+                    actualizado_en = now()
+              WHERE proyecto_id = $1 AND etapa = $2`,
+            [proyecto.id, e.etapa, e.orden, e.bloque, e.dias, e.fecha_inicio, e.fecha_fin,
+             e.offset_dias || 0, e.carril || 'Común', e.pronto_para || null]);
+        /* Un tema que antes no estaba -- porque se agrego a la plantilla o
+           porque el proyecto empezo a llevar un opcional -- entra ahora. */
+        if (!rowCount) {
+            await cliente.query(
+                `INSERT INTO des_proyecto_etapas (proyecto_id, orden, bloque, etapa, dias,
+                        fecha_inicio, fecha_fin, offset_dias, carril, pronto_para, retrabajos_max)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+                 ON CONFLICT (proyecto_id, orden) DO NOTHING`,
+                [proyecto.id, e.orden, e.bloque, e.etapa, e.dias, e.fecha_inicio, e.fecha_fin,
+                 e.offset_dias || 0, e.carril || 'Común', e.pronto_para || null,
+                 e.retrabajos_max || 0]);
+        }
+    }
+    return { dias: plan.dias, liberacion: conFecha.reduce(
+        (a, x) => (x.fecha_fin > a ? x.fecha_fin : a), '') || null };
 }
 
 /** Crea los entregables que le tocan al proyecto segun su clasificacion. */
@@ -634,6 +726,9 @@ rutasDesarrollos.get('/sesion', leer, async (req, res, next) => {
                 /* Y que etiqueta admite cada camino, para no ofrecer lo que no
                    existe ni esconder lo que si. */
                 etiquetas: await etiquetasPorCamino(),
+                /* Un producto conocido por combinacion (125): la regla sola no
+                   alcanza para elegir el camino, el ejemplo si. */
+                ejemplos: await ejemplosDe(),
                 roles,
             },
         });
@@ -1218,6 +1313,83 @@ rutasDesarrollos.patch('/etapas/:id', cargar, async (req, res, next) => {
     } catch (err) { next(err); }
 });
 
+/**
+ * El boton de retrabajo (124, A.2 y B.3).
+ *
+ * "Al activarlo, el item vuelve a correr la misma cantidad de dias que tiene
+ * asignada. No es un plazo aparte ni un porcentaje: se duplica la duracion y
+ * se corre el Gantt."
+ *
+ * Suma uno -- o lo saca, con `deshacer`, porque alguien se va a equivocar de
+ * boton -- y redibuja el proyecto entero.
+ */
+rutasDesarrollos.post('/etapas/:id/retrabajo', cargar, async (req, res, next) => {
+    try {
+        const id = Number(req.params.id);
+        const deshacer = booleano((req.body || {}).deshacer);
+        const resultado = await enTransaccion(async (cliente) => {
+            const { rows } = await cliente.query(
+                `SELECT * FROM des_proyecto_etapas WHERE id = $1 FOR UPDATE`, [id]);
+            if (!rows.length) throw fallo(404, 'No existe esa etapa.');
+            const e = rows[0];
+            if (!deshacer && !e.retrabajos_max)
+                throw fallo(400, '«' + e.etapa + '» no lleva retrabajo.');
+            const antes = Number(e.retrabajos) || 0;
+            const ahora = deshacer ? antes - 1 : antes + 1;
+            if (ahora < 0) throw fallo(400, '«' + e.etapa + '» no tiene retrabajos para sacar.');
+            if (!deshacer && ahora > e.retrabajos_max)
+                throw fallo(400, '«' + e.etapa + '» se puede rehacer ' + e.retrabajos_max +
+                    (e.retrabajos_max === 1 ? ' vez' : ' veces') + ', y ya va por ' + antes + '.');
+            await cliente.query(
+                `UPDATE des_proyecto_etapas SET retrabajos = $2,
+                        actualizado_en = now(), actualizado_por = $3 WHERE id = $1`,
+                [id, ahora, quien(req)]);
+
+            const { rows: pr } = await cliente.query(
+                `SELECT * FROM des_proyectos WHERE id = $1`, [e.proyecto_id]);
+            const nuevo = await recalcularEtapas(cliente, aPantalla(pr[0]));
+            return { etapa: e.etapa, proyecto_id: e.proyecto_id, antes, ahora, plan: nuevo };
+        });
+        await anotar(req, resultado.proyecto_id, 'retrabajo',
+            resultado.etapa + ': ' + resultado.antes + ' → ' + resultado.ahora +
+            (resultado.plan ? ' · liberación ' + resultado.plan.liberacion +
+                              ' (' + resultado.plan.dias + ' días)' : ''));
+        res.json({ ok: true, ...resultado });
+    } catch (err) { next(err); }
+});
+
+/**
+ * La duracion de un tema en ESTE proyecto (A.1).
+ *
+ * No toca la plantilla: solo este proyecto. Mandar null la devuelve a lo que
+ * diga la plantilla. En las dos, se redibuja el Gantt.
+ */
+rutasDesarrollos.put('/etapas/:id/dias', cargar, async (req, res, next) => {
+    try {
+        const id = Number(req.params.id);
+        const crudo = (req.body || {}).dias;
+        const dias = (crudo === null || crudo === '' || crudo === undefined)
+            ? null : Number(crudo);
+        if (dias !== null && (!Number.isInteger(dias) || dias < 0 || dias > 3650))
+            throw fallo(400, 'Los días tienen que ser un número entero de 0 a 3650.');
+        const resultado = await enTransaccion(async (cliente) => {
+            const { rows } = await cliente.query(
+                `UPDATE des_proyecto_etapas SET dias_manual = $2,
+                        actualizado_en = now(), actualizado_por = $3
+                  WHERE id = $1 RETURNING *`, [id, dias, quien(req)]);
+            if (!rows.length) throw fallo(404, 'No existe esa etapa.');
+            const { rows: pr } = await cliente.query(
+                `SELECT * FROM des_proyectos WHERE id = $1`, [rows[0].proyecto_id]);
+            const nuevo = await recalcularEtapas(cliente, aPantalla(pr[0]));
+            return { etapa: rows[0].etapa, proyecto_id: rows[0].proyecto_id, plan: nuevo };
+        });
+        await anotar(req, resultado.proyecto_id, 'etapa',
+            resultado.etapa + ': duración ' + (dias === null ? 'vuelve a la plantilla' : dias + ' días') +
+            (resultado.plan ? ' · liberación ' + resultado.plan.liberacion : ''));
+        res.json({ ok: true, ...resultado });
+    } catch (err) { next(err); }
+});
+
 // ─── Plantillas ─────────────────────────────────────────────────────────────
 //
 // Los tiempos son dato y se corrigen desde la pantalla. Cambiarlos NO mueve
@@ -1305,6 +1477,11 @@ rutasDesarrollos.put('/plantillas-empaque/:id', administrar, async (req, res, ne
         const id = Number(req.params.id);
         const b = req.body || {};
         const dias = b.dias === undefined ? null : Math.max(0, Math.round(Number(b.dias) || 0));
+        /* Cuantas veces se puede rehacer el tema de la cadena (124). Los dos
+           que hoy llevan boton -- muestras de material y pruebas en maquina --
+           viven en esta tabla, no en la del camino. */
+        const retra = b.retrabajos_max === undefined ? null
+            : Math.min(9, Math.max(0, Math.round(Number(b.retrabajos_max) || 0)));
         const termina = await temaHermano(b, id, 'des_plantillas_empaque', 'termina_con');
         const empieza = await temaHermano(b, id, 'des_plantillas_empaque', 'empieza_con');
         const pronto = await temaHermano(b, id, 'des_plantillas_empaque', 'pronto_para');
@@ -1315,11 +1492,12 @@ rutasDesarrollos.put('/plantillas-empaque/:id', administrar, async (req, res, ne
                 termina_con = CASE WHEN $6 THEN $7 ELSE termina_con END,
                 empieza_con = CASE WHEN $8 THEN $9 ELSE empieza_con END,
                 pronto_para = CASE WHEN $10 THEN $11 ELSE pronto_para END,
+                retrabajos_max = COALESCE($12, retrabajos_max),
                 actualizado_en = now(), actualizado_por = $5
               WHERE id = $1 RETURNING *`,
             [id, texto(b.etapa, 200), dias, b.aplica === undefined ? null : !!b.aplica, quien(req),
              b.termina_con !== undefined, termina, b.empieza_con !== undefined, empieza,
-             b.pronto_para !== undefined, pronto]
+             b.pronto_para !== undefined, pronto, retra]
         );
         if (!rows.length) throw fallo(404, 'No existe esa etapa de empaque.');
         await anotar(req, null, 'plantilla de empaque',
@@ -1335,6 +1513,11 @@ rutasDesarrollos.put('/plantillas/:id', administrar, async (req, res, next) => {
         const dias = b.dias === undefined ? null : Math.max(0, Math.round(Number(b.dias) || 0));
         const bloque = b.bloque === undefined ? null : Math.max(0, Math.round(Number(b.bloque) || 0));
         const off = b.offset_dias === undefined ? null : Math.max(0, Math.round(Number(b.offset_dias) || 0));
+        /* Cuantas veces se puede rehacer el tema (124). Tambien es dato: el dia
+           que las muestras de empaque se puedan pedir tres veces, se cambia
+           aca. */
+        const retra = b.retrabajos_max === undefined ? null
+            : Math.min(9, Math.max(0, Math.round(Number(b.retrabajos_max) || 0)));
         /* El carril es dato, como todo lo demás de esta tabla: si un tema está
            en el grupo equivocado se corrige acá y no hace falta desplegar
            nada. Se acepta solo uno de los tres: un nombre libre llenaría la
@@ -1354,6 +1537,7 @@ rutasDesarrollos.put('/plantillas/:id', administrar, async (req, res, next) => {
                 aplica = COALESCE($5, aplica),
                 offset_dias = COALESCE($7, offset_dias),
                 carril = COALESCE($8, carril),
+                retrabajos_max = COALESCE($15, retrabajos_max),
                 termina_con = CASE WHEN $9 THEN $10 ELSE termina_con END,
                 empieza_con = CASE WHEN $11 THEN $12 ELSE empieza_con END,
                 pronto_para = CASE WHEN $13 THEN $14 ELSE pronto_para END,
@@ -1362,7 +1546,7 @@ rutasDesarrollos.put('/plantillas/:id', administrar, async (req, res, next) => {
             [id, texto(b.etapa, 200), dias, bloque,
              b.aplica === undefined ? null : !!b.aplica, quien(req), off, carril,
              b.termina_con !== undefined, termina, b.empieza_con !== undefined, empieza,
-             b.pronto_para !== undefined, pronto]
+             b.pronto_para !== undefined, pronto, retra]
         );
         if (!rows.length) throw fallo(404, 'No existe esa etapa de plantilla.');
         await anotar(req, null, 'plantilla',

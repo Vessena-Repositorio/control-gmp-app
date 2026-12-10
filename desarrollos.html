@@ -483,6 +483,10 @@ function formAlta(){
       '<label class="fd"><span>Forecast</span><input class="in" id="f-for"></label>'+
     '</div>'+
     '<h3>4 · Fecha objetivo</h3>'+
+    /* Un producto conocido de esa combinación (125). La ayuda de arriba
+       explica la regla; esto dice contra qué compararla, que es lo que
+       realmente hace elegir bien. */
+    '<div id="f-ejemplo" class="ctx-help ok" hidden style="margin-bottom:10px"></div>'+
     '<div id="calc" class="ctx-help">Elegí tipo, origen y fecha de ingreso y te muestro la fecha que sale del cálculo.</div>'+
     '<label class="chk" style="margin-bottom:8px"><input type="checkbox" id="f-exc"> Necesito otra fecha</label>'+
     '<div id="exc-campos" hidden><div class="dos">'+
@@ -572,12 +576,35 @@ function formAlta(){
       "La autoadhesiva trae el clisé incluido; la wrap around lo lleva aparte y tarda más.";
   };
 
+  /* El ejemplo real de la combinación elegida (125). Se busca de lo más
+     específico a lo más general: una fila con la etiqueta y el formato gana a
+     una que solo nombra el camino, porque los cuatro Complejos locales
+     comparten todo menos la etiqueta. */
+  const ejemploDe=(t,ori,clase,et,eo,va)=>{
+    const coincide=(f,c,v)=>f===null||f===undefined||f===""||f===v;
+    const cands=(CAT.ejemplos||[]).filter(x=>
+      x.tipo===t&&x.origen===ori&&coincide(x.clase,0,clase)&&
+      coincide(x.empaque_tipo,0,et)&&coincide(x.empaque_origen,0,eo)&&
+      coincide(x.variante,0,va));
+    if(!cands.length)return null;
+    const peso=(x)=>(x.clase?1:0)+(x.empaque_tipo?1:0)+(x.empaque_origen?1:0)+(x.variante?1:0);
+    return cands.sort((a,b)=>peso(b)-peso(a))[0].ejemplo;
+  };
+  const pintarEjemplo=(t,ori)=>{
+    const c=$("#f-ejemplo");if(!c)return;
+    const e=(t&&ori)?ejemploDe(t,ori,claseElegida(),
+      $("#f-etipo").value||null,$("#f-eori").value||null,$("#f-evar").value||null):null;
+    c.hidden=!e;
+    if(e)c.innerHTML='<b>Por ejemplo:</b> '+esc(e);
+  };
+
   const recalc=async()=>{
     const ori=$("#f-ori").value,ing=$("#f-ing").value,maq=$("#f-maq").checked;
     pintarClases(tipo);
     pintarEtiquetas(tipo,ori);
     pintarFormatos(tipo,$("#f-etipo").value,$("#f-eori").value);
     pintarOpcionales(tipo,ori);
+    pintarEjemplo(tipo,ori);
     if(caminoImposible){$("#calc").className="ctx-help warn";
       $("#calc").innerHTML='<b>Esta combinación no se puede abrir.</b> '+
         esc((CAT.etiquetas&&CAT.etiquetas[tipo+"|"+ori]||{}).nota||"");return;}
@@ -879,7 +906,20 @@ async function abrirFicha(id){
               /* El bloque ya no es el hito, pero sigue diciendo con qué corre
                  en paralelo: por eso se nombra acá y no como encabezado. */
               (juntas>1?' · tramo '+h.bloque:"")+
+              /* El retrabajo (124): cuando el ítem se rehizo, se dice cuántos
+                 días tenía y cuántos ocupa ahora, para que la barra larga del
+                 Gantt tenga explicación. */
+              (e.retrabajos?' · <b>rehecho '+e.retrabajos+(e.retrabajos===1?" vez":" veces")+
+                '</b>: '+(e.dias_manual!==null&&e.dias_manual!==undefined?e.dias_manual:
+                  Math.round(e.dias/(1+e.retrabajos)))+' → '+e.dias+' días':"")+
             '</div></div>'+
+          (puedeCargar()&&e.retrabajos_max?
+            '<button class="btn sm" data-retrabajo="'+e.id+'"'+
+              (e.retrabajos>=e.retrabajos_max?' disabled title="Ya se usó el tope"':
+               ' title="El ítem vuelve a correr sus días"')+'>Retrabajo '+
+              (e.retrabajos||0)+'/'+e.retrabajos_max+'</button>'+
+            (e.retrabajos?'<button class="btn sm" data-retrabajo="'+e.id+'" data-deshacer="1"'+
+              ' title="Sacar un retrabajo">−</button>':""):"")+
           (puedeCargar()&&h.etapa_id?'<select data-etapa="'+h.etapa_id+'">'+
             ['pendiente','hecha','no_aplica'].map(x=>'<option value="'+x+'"'+(h.estado===x?" selected":"")+'>'+
               {pendiente:"Pendiente",hecha:"Hecha",no_aplica:"No aplica"}[x]+'</option>').join("")+'</select>'
@@ -1011,6 +1051,19 @@ async function abrirFicha(id){
   document.querySelectorAll("select[data-etapa]").forEach(s=>s.onchange=async()=>{
     try{await api("/etapas/"+s.dataset.etapa,{method:"PATCH",body:JSON.stringify({estado:s.value})});
       await cargarProyectos();abrirFicha(id);}catch(e){aviso(e.message,"bad");}
+  });
+  /* El botón de retrabajo (124). El servidor recalcula el proyecto entero y
+     devuelve la liberación nueva, así que se avisa cuánto se corrió. */
+  document.querySelectorAll("button[data-retrabajo]").forEach(b=>b.onclick=async()=>{
+    b.disabled=true;
+    try{
+      const r=await api("/etapas/"+b.dataset.retrabajo+"/retrabajo",
+        {method:"POST",body:JSON.stringify({deshacer:b.dataset.deshacer?true:false})});
+      await cargarProyectos();abrirFicha(id);
+      if(r.plan)aviso(esc(r.etapa)+": "+r.antes+" → "+r.ahora+
+        " · la liberación pasa al "+fd(r.plan.liberacion)+" ("+r.plan.dias+" días)",
+        r.ahora>r.antes?"warn":"ok");
+    }catch(e){b.disabled=false;aviso(e.message,"bad");}
   });
   document.querySelectorAll("select[data-t]").forEach(s=>s.onchange=async()=>{
     try{await api("/tareas/"+s.dataset.t,{method:"PATCH",body:JSON.stringify({estado:s.value})});
@@ -1557,6 +1610,8 @@ async function vPlant(){
                   (CAT.carriles||["Fórmula","Arte y empaque","Común"]).map(c=>
                     '<option value="'+esc(c)+'"'+((e.carril||"Común")===c?" selected":"")+'>'+esc(c)+'</option>').join("")+
                 '</select>'+
+                /* Cuantas veces se puede rehacer el tema (124). 0 = sin boton. */
+                '<input class="in" type="number" min="0" max="9" style="width:58px" value="'+(e.retrabajos_max||0)+'" data-retra="'+e.id+'" title="Retrabajos: cuántas veces se puede rehacer. 0 = sin botón.">'+
                 selRel("term",e,c.etapas)+selRel("emp",e,c.etapas)+selRel("pron",e,c.etapas)
               : '<span class="nota">'+e.dias+' d · tramo '+e.bloque+' · '+esc(e.carril||"Común")+'</span>')+
             '</div>').join("")+
@@ -1589,6 +1644,7 @@ async function vPlant(){
                (e.dias_ocupa>e.dias?' <span class="nota">('+e.dias+' d cargados, ocupa '+e.dias_ocupa+')</span>':'')+'</div>':"")+
           '</div>'+
           (esAdmin()?'<input class="in" type="number" min="0" style="width:80px" value="'+e.dias+'" data-edias="'+e.id+'">'+
+                     '<input class="in" type="number" min="0" max="9" style="width:58px" value="'+(e.retrabajos_max||0)+'" data-eretra="'+e.id+'" title="Retrabajos: cuántas veces se puede rehacer. 0 = sin botón.">'+
                      selRel("eterm",e,c.etapas)+selRel("eemp",e,c.etapas)+selRel("epron",e,c.etapas)
                     :'<span class="nota">'+e.dias+' d'+(e.dias_ocupa>e.dias?' · ocupa '+e.dias_ocupa:'')+'</span>')+
           '</div>').join("")+
@@ -1642,7 +1698,7 @@ async function vPlant(){
   /* Los días y el tramo son números; el carril y "termina con" son texto. Con
      un Number() para todos, el carril se guardaba como NaN -> null y el
      servidor contestaba "Carril desconocido". */
-  const NUM=new Set(["dias","bloque","offset_dias"]);
+  const NUM=new Set(["dias","bloque","offset_dias","retrabajos_max"]);
   const guardar=async(ruta,id,campo,valor)=>{
     const v=NUM.has(campo)?(valor===""?null:Number(valor)):valor;
     try{await api(ruta+id,{method:"PUT",body:JSON.stringify({[campo]:v})});vPlant();}
@@ -1657,6 +1713,8 @@ async function vPlant(){
   document.querySelectorAll("[data-emp]").forEach(i=>i.onchange=()=>guardar("/plantillas/",i.dataset.emp,"empieza_con",i.value));
   document.querySelectorAll("[data-eterm]").forEach(i=>i.onchange=()=>guardar("/plantillas-empaque/",i.dataset.eterm,"termina_con",i.value));
   document.querySelectorAll("[data-eemp]").forEach(i=>i.onchange=()=>guardar("/plantillas-empaque/",i.dataset.eemp,"empieza_con",i.value));
+  document.querySelectorAll("[data-retra]").forEach(i=>i.onchange=()=>guardar("/plantillas/",i.dataset.retra,"retrabajos_max",i.value));
+  document.querySelectorAll("[data-eretra]").forEach(i=>i.onchange=()=>guardar("/plantillas-empaque/",i.dataset.eretra,"retrabajos_max",i.value));
   document.querySelectorAll("[data-pron]").forEach(i=>i.onchange=()=>guardar("/plantillas/",i.dataset.pron,"pronto_para",i.value));
   document.querySelectorAll("[data-epron]").forEach(i=>i.onchange=()=>guardar("/plantillas-empaque/",i.dataset.epron,"pronto_para",i.value));
   document.querySelectorAll("[data-vdias]").forEach(i=>i.onchange=()=>guardar("/plantillas-variante/",i.dataset.vdias,"dias",i.value));
