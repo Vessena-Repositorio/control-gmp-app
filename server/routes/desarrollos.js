@@ -329,7 +329,7 @@ async function formatosDeEtiqueta() {
  * distintos, asi que la regla no cabe en la plantilla: vive aparte y se aplica
  * encima.
  */
-async function variantesDe(tipo, origen, empaqueTipo, empaqueOrigen, cliente) {
+async function variantesDe(tipo, origen, empaqueTipo, empaqueOrigen, cliente, respuestas) {
     if (!tipo || !origen) return [];
     const q = cliente ? cliente.query.bind(cliente) : consultar;
     /* Una regla declara hasta dos condiciones y las dos son opcionales (111):
@@ -339,14 +339,73 @@ async function variantesDe(tipo, origen, empaqueTipo, empaqueOrigen, cliente) {
        excluidos: ahi "lo lleva" es simplemente "el tema esta en el plan". */
     const { rows } = await q(
         `SELECT etapa, dias, bloque, offset_dias, depende_de, empieza_con,
-                termina_con, pronto_para, si_lleva, nota
+                termina_con, pronto_para, si_lleva, pregunta, respuesta, nota
            FROM des_plantillas_variante
           WHERE tipo = $1 AND origen = $2
             AND (empaque_tipo   IS NULL OR empaque_tipo   = $3)
             AND (empaque_origen IS NULL OR empaque_origen = $4)`,
         [tipo, origen, empaqueTipo || null, empaqueOrigen || null]
     );
-    return rows;
+    /* La tercera condicion (126): lo que contesto el proyecto. Se filtra aca
+       -- y no en conVariante, como `si_lleva` -- porque no depende de los
+       temas del plan sino de las respuestas, que viajan aparte. Una regla con
+       pregunta cuya respuesta no coincide no existe para este proyecto. */
+    const dichas = respuestas || new Map();
+    return rows.filter((r) => !r.pregunta || dichas.get(r.pregunta) === r.respuesta);
+}
+
+/**
+ * Las preguntas que se le hacen a un proyecto, segun lo que lleve su plan (126).
+ *
+ * Se filtra por camino en la consulta y por TEMA en memoria: la pregunta se
+ * hace solo si el plan tiene el tema que nombra `si_lleva`, asi que depende de
+ * los opcionales que el proyecto lleve y de la cadena de empaque que haya
+ * elegido. Por eso recibe las etapas ya armadas y no las vuelve a calcular.
+ */
+async function preguntasDe(p, etapas, cliente) {
+    if (!p.tipo || !p.origen) return [];
+    const q = cliente ? cliente.query.bind(cliente) : consultar;
+    const { rows } = await q(
+        `SELECT clave, si_lleva, titulo, ayuda, opciones, por_defecto, orden
+           FROM des_preguntas
+          WHERE aplica
+            AND (tipo   IS NULL OR tipo   = $1)
+            AND (origen IS NULL OR origen = $2)
+            AND (clase  IS NULL OR clase  = $3)
+          ORDER BY orden, clave`,
+        [p.tipo, p.origen, p.clase || null]);
+    const temas = new Set((etapas || []).map((e) => e.etapa));
+    return rows.filter((r) => temas.has(r.si_lleva));
+}
+
+/** Lo que contesto un proyecto, por clave. */
+async function respuestasDe(proyectoId, cliente) {
+    const q = cliente ? cliente.query.bind(cliente) : consultar;
+    const { rows } = await q(
+        `SELECT pregunta, valor FROM des_proyecto_respuestas WHERE proyecto_id = $1`,
+        [proyectoId]);
+    return new Map(rows.map((r) => [r.pregunta, r.valor]));
+}
+
+/**
+ * Las respuestas que llegan en un pedido, limpias contra el catalogo.
+ *
+ * Un valor que no esta entre las opciones de su pregunta se descarta: la
+ * pantalla manda lo que mostro, pero el plan no se calcula con un valor que
+ * nadie declaro.
+ */
+async function respuestasValidas(crudas, cliente) {
+    const m = new Map();
+    if (!crudas || typeof crudas !== 'object') return m;
+    const q = cliente ? cliente.query.bind(cliente) : consultar;
+    const { rows } = await q(`SELECT clave, opciones FROM des_preguntas WHERE aplica`);
+    for (const r of rows) {
+        const v = texto(crudas[r.clave], 60);
+        if (!v) continue;
+        const vale = (r.opciones || []).some((o) => o.valor === v);
+        if (vale) m.set(r.clave, v);
+    }
+    return m;
 }
 
 /**
@@ -437,8 +496,13 @@ async function temaHermano(b, id, tabla, campo) {
  * cambia por la cadena de esa variante. El producto terminado importado no
  * elige: el manufacturador se encarga del empaque.
  */
-async function porPlantilla(p, cliente, ajustes) {
+async function porPlantilla(p, cliente, ajustes, respuestas) {
     if (!p.tipo || !p.origen) return { dias: null, fecha: null, etapas: [], excluidos: [] };
+    /* Lo que contesto el proyecto (126). Si no se pasan, se buscan: asi
+       cualquier lugar que ya recalculaba un proyecto guardado toma las
+       respuestas sin tener que acordarse de pedirlas. La vista previa, que
+       todavia no tiene proyecto, las manda. */
+    const dichas = respuestas || (p.id ? await respuestasDe(p.id, cliente) : new Map());
     const todas = await plantillaDe(p.tipo, p.origen, cliente, p.clase);
     /* Los temas opcionales que este proyecto no lleva se restan ANTES de
        calcular: si el molde no va, no tiene que ocupar un renglon del plan ni
@@ -465,7 +529,7 @@ async function porPlantilla(p, cliente, ajustes) {
        lleva fragancia. */
     const variantes = await variantesDe(p.tipo, p.origen,
         cadena.length ? p.empaque_tipo : null,
-        cadena.length ? p.empaque_origen : null, cliente);
+        cadena.length ? p.empaque_origen : null, cliente, dichas);
     /* Lo que este proyecto tiene distinto de su plantilla -- retrabajos y
        duraciones puestas a mano -- se aplica al final, sobre el plan ya
        armado, y por eso alcanza con recalcular para que el Gantt entero se
@@ -478,6 +542,10 @@ async function porPlantilla(p, cliente, ajustes) {
         fecha: (dias !== null && p.fecha_ingreso) ? sumarDias(p.fecha_ingreso, dias) : null,
         etapas,
         excluidos,
+        /* Las preguntas salen del plan ya armado: dependen de los temas que
+           quedaron, y por eso se piden acá y no al elegir el camino. */
+        preguntas: await preguntasDe(p, etapas, cliente),
+        respuestas: Object.fromEntries(dichas),
     };
 }
 
@@ -749,7 +817,9 @@ rutasDesarrollos.post('/simular', leer, async (req, res, next) => {
             empaque_origen: ORIGENES.includes(req.body?.empaque_origen) ? req.body.empaque_origen : null,
             temas_excluidos: req.body?.temas_excluidos,
         };
-        const plan = await porPlantilla(p);
+        // Lo contestado viaja en el pedido: el proyecto todavía no existe (126).
+        const dichas = await respuestasValidas(req.body?.respuestas);
+        const plan = await porPlantilla(p, null, null, dichas);
         const panel = plazoDe(p);
 
         /* Las fechas de la vista previa salen de etapasConFecha, la MISMA
@@ -802,6 +872,10 @@ rutasDesarrollos.post('/simular', leer, async (req, res, next) => {
             // Los temas opcionales que quedaron afuera, para decirlo en la
             // misma caja donde se muestra la fecha.
             excluidos: plan.excluidos,
+            // Las preguntas que corresponden a ESTE plan (126): se hacen en el
+            // mismo formulario donde se ve la fecha, porque la cambian.
+            preguntas: plan.preguntas,
+            respuestas: plan.respuestas,
         });
     } catch (err) { next(err); }
 });
@@ -846,6 +920,11 @@ rutasDesarrollos.get('/proyectos/:id', leer, async (req, res, next) => {
         res.json({
             ok: true, hoy,
             proyecto: resolver(p, tareas, ctx.decisiones.get(id), ctx.componentes.get(id), hoy, ctx.etapas.get(id), await reglasEtiqueta()),
+            /* Los condicionales de este proyecto (126). Las preguntas salen de
+               los temas que REALMENTE tiene cargados, no de un recálculo: si
+               el tema no está en su plan, la pregunta no le corresponde. */
+            preguntas: await preguntasDe(p, ctx.etapas.get(id) || []),
+            respuestas: Object.fromEntries(await respuestasDe(id)),
             etapas: ctx.etapas.get(id) || [],
             tareas,
             reprogramaciones: reprog.rows.map((r) => ({
@@ -899,9 +978,14 @@ rutasDesarrollos.post('/proyectos', cargar, async (req, res, next) => {
         };
 
         const falta = loQueFaltaParaAbrir(datos, await reglasEtiqueta());
+        /* Lo que se contestó en el formulario (126). Se valida contra el
+           catálogo antes de calcular nada: un valor que nadie declaró no
+           puede mover una fecha. */
+        const dichas = await respuestasValidas(b.respuestas);
         // La fecha sale de la plantilla: suma de bloques, con las etapas de
         // cada bloque corriendo en paralelo.
-        const plan = falta.length ? { dias: null, fecha: null, etapas: [] } : await porPlantilla(datos);
+        const plan = falta.length ? { dias: null, fecha: null, etapas: [] }
+                                  : await porPlantilla(datos, null, null, dichas);
         const calculada = plan.fecha;
 
         // Una fecha distinta de la calculada no se rechaza: se acepta y queda
@@ -944,6 +1028,20 @@ rutasDesarrollos.post('/proyectos', cargar, async (req, res, next) => {
                  datos.empaque_variante]
             );
             const p = rows[0];
+            /* Las respuestas se guardan aunque el proyecto quede en Solicitud:
+               son la decisión del día que se cargó, igual que los temas que no
+               lleva, y cuando después se abra desde la ficha tienen que seguir
+               valiendo. */
+            for (const [clave, valor] of dichas) {
+                await cliente.query(
+                    `INSERT INTO des_proyecto_respuestas
+                        (proyecto_id, pregunta, valor, actualizado_en, actualizado_por)
+                     VALUES ($1,$2,$3,now(),$4)
+                     ON CONFLICT (proyecto_id, pregunta)
+                     DO UPDATE SET valor = EXCLUDED.valor, actualizado_en = now(),
+                                   actualizado_por = EXCLUDED.actualizado_por`,
+                    [p.id, clave, valor, quien(req)]);
+            }
             if (!falta.length) {
                 await crearTareas(cliente, p);
                 await crearEtapas(cliente, aPantalla(p), plan.etapas);
@@ -1310,6 +1408,43 @@ rutasDesarrollos.patch('/etapas/:id', cargar, async (req, res, next) => {
         if (!rows.length) throw fallo(404, 'No existe esa etapa.');
         await anotar(req, rows[0].proyecto_id, 'etapa', rows[0].etapa + ' → ' + estado);
         res.json({ ok: true, etapa: rows[0] });
+    } catch (err) { next(err); }
+});
+
+/**
+ * Cambiar una respuesta de un proyecto ya abierto (126, A.1).
+ *
+ * "Responder un condicional tiene que redibujar el Gantt del proyecto
+ * automaticamente." Es el mismo recalculo del retrabajo: se guarda la
+ * respuesta y se vuelve a correr el calendario entero.
+ */
+rutasDesarrollos.put('/proyectos/:id/respuestas', cargar, async (req, res, next) => {
+    try {
+        const id = Number(req.params.id);
+        const resultado = await enTransaccion(async (cliente) => {
+            const { rows } = await cliente.query(
+                `SELECT * FROM des_proyectos WHERE id = $1`, [id]);
+            if (!rows.length) throw fallo(404, 'No existe ese proyecto.');
+            const dichas = await respuestasValidas(req.body?.respuestas, cliente);
+            if (!dichas.size) throw fallo(400, 'No vino ninguna respuesta que se pueda guardar.');
+            for (const [clave, valor] of dichas) {
+                await cliente.query(
+                    `INSERT INTO des_proyecto_respuestas
+                        (proyecto_id, pregunta, valor, actualizado_en, actualizado_por)
+                     VALUES ($1,$2,$3,now(),$4)
+                     ON CONFLICT (proyecto_id, pregunta)
+                     DO UPDATE SET valor = EXCLUDED.valor, actualizado_en = now(),
+                                   actualizado_por = EXCLUDED.actualizado_por`,
+                    [id, clave, valor, quien(req)]);
+            }
+            const nuevo = await recalcularEtapas(cliente, aPantalla(rows[0]));
+            return { dichas: [...dichas.entries()], plan: nuevo };
+        });
+        await anotar(req, id, 'condicional',
+            resultado.dichas.map(([k, v]) => k + ' = ' + v).join(' · ') +
+            (resultado.plan ? ' · liberación ' + resultado.plan.liberacion +
+                              ' (' + resultado.plan.dias + ' días)' : ''));
+        res.json({ ok: true, ...resultado });
     } catch (err) { next(err); }
 });
 

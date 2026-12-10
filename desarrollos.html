@@ -483,6 +483,13 @@ function formAlta(){
       '<label class="fd"><span>Forecast</span><input class="in" id="f-for"></label>'+
     '</div>'+
     '<h3>4 · Fecha objetivo</h3>'+
+    /* Los condicionales (126): las preguntas que cambian el plan. Salen del
+       plan ya armado, así que aparecen recién cuando hay tipo, origen y clase,
+       y solo las que le tocan a este camino. */
+    '<div id="f-cond-bloque" hidden><h3>Lo que falta definir</h3>'+
+      '<div class="ctx-help">Cada una de estas respuestas <b>cambia la fecha</b>. '+
+        'Se pueden cambiar después desde la ficha del proyecto.</div>'+
+      '<div id="f-cond"></div></div>'+
     /* Un producto conocido de esa combinación (125). La ayuda de arriba
        explica la regla; esto dice contra qué compararla, que es lo que
        realmente hace elegir bien. */
@@ -598,6 +605,30 @@ function formAlta(){
     if(e)c.innerHTML='<b>Por ejemplo:</b> '+esc(e);
   };
 
+  /* Los condicionales (126). Las preguntas las decide el servidor a partir del
+     plan, así que la pantalla solo las dibuja y se acuerda de lo contestado
+     mientras se juega con las opciones. */
+  let respuestas={},condClave="";
+  const condRespuestas=()=>respuestas;
+  const pintarCondicionales=(lista)=>{
+    const clave=(lista||[]).map(q=>q.clave).join("|");
+    const c=$("#f-cond");if(!c)return;
+    $("#f-cond-bloque").hidden=!(lista&&lista.length);
+    if(clave===condClave)return;
+    condClave=clave;
+    c.innerHTML=(lista||[]).map(q=>{
+      const eleg=respuestas[q.clave]||q.por_defecto||"";
+      if(!respuestas[q.clave]&&eleg)respuestas[q.clave]=eleg;
+      return '<label class="fd" style="margin-bottom:10px"><span>'+esc(q.titulo)+'</span>'+
+        '<select class="in" data-cond="'+esc(q.clave)+'">'+
+          (q.opciones||[]).map(o=>'<option value="'+esc(o.valor)+'"'+(o.valor===eleg?" selected":"")+'>'+
+            esc(o.etiqueta)+(o.ayuda?" — "+esc(o.ayuda):"")+'</option>').join("")+
+        '</select>'+(q.ayuda?'<div class="aviso-dato">'+esc(q.ayuda)+'</div>':"")+'</label>';
+    }).join("");
+    c.querySelectorAll("select[data-cond]").forEach(s=>s.onchange=()=>{
+      respuestas[s.dataset.cond]=s.value;recalc();});
+  };
+
   const recalc=async()=>{
     const ori=$("#f-ori").value,ing=$("#f-ing").value,maq=$("#f-maq").checked;
     pintarClases(tipo);
@@ -615,7 +646,9 @@ function formAlta(){
         maquila:maq,fecha_ingreso:ing,
         empaque_tipo:$("#f-etipo").value||null,empaque_origen:$("#f-eori").value||null,
         empaque_variante:$("#f-evar").value||null,
+        respuestas:condRespuestas(),
         temas_excluidos:temasExcluidos()})});
+      pintarCondicionales(r.preguntas);
       if(!r.fecha_objetivo){$("#calc").className="ctx-help warn";
         $("#calc").textContent="No hay plantilla cargada para "+tipo+" "+ori+". Cargala en la pantalla Plantillas.";return;}
       $("#calc").className="ctx-help ok";
@@ -683,6 +716,7 @@ function formAlta(){
       varia_activo:$("#f-activo")?$("#f-activo").checked:false,
       empaque_tipo:$("#f-etipo").value||null,empaque_origen:$("#f-eori").value||null,
       empaque_variante:$("#f-evar").value||null,
+      respuestas:condRespuestas(),
       temas_excluidos:temasExcluidos(),
       fecha_ingreso:$("#f-ing").value||null,linea:$("#f-lin2").value||null,
       precio_posicion:$("#f-pre").value,costo_objetivo:$("#f-cos").value,
@@ -862,6 +896,25 @@ async function abrirFicha(id){
   /* El Gantt del plan. Solo para los proyectos que corren por plantilla: los
      viejos tienen hitos sueltos sin fecha de arranque, y una barra sin arranque
      no es una barra. */
+  /* Los condicionales que le tocan a este proyecto y lo que contestó (126).
+     Cambiar uno recalcula el Gantt entero. */
+  const condFichaHtml=(d.preguntas&&d.preguntas.length)
+    ? '<h3>Lo que define este desarrollo</h3>'+
+      '<div class="ctx-help">Cambiar una de estas respuestas <b>recalcula el plan</b> y corre las fechas.</div>'+
+      d.preguntas.map(q=>{
+        const eleg=(d.respuestas||{})[q.clave]||q.por_defecto||"";
+        const op=(q.opciones||[]).find(o=>o.valor===eleg);
+        return '<div class="tar"><div style="flex:1">'+esc(q.titulo)+
+          (op&&op.ayuda?'<div class="rol">'+esc(op.ayuda)+'</div>':"")+'</div>'+
+          (puedeCargar()
+            ? '<select class="in" style="width:320px" data-preg="'+esc(q.clave)+'">'+
+                (q.opciones||[]).map(o=>'<option value="'+esc(o.valor)+'"'+(o.valor===eleg?" selected":"")+'>'+
+                  esc(o.etiqueta)+'</option>').join("")+'</select>'
+            : '<span class="nota">'+esc(op?op.etiqueta:eleg||"sin contestar")+'</span>')+
+          '</div>';
+      }).join("")
+    : "";
+
   const ganttHtml=p.por_plantilla?gantt(etapas.map(e=>({
     etapa:e.etapa,bloque:e.bloque,orden:e.orden,dias:e.dias,carril:e.carril,
     desde:e.fecha_inicio,hasta:e.fecha_fin,estado:e.estado,
@@ -1019,6 +1072,10 @@ async function abrirFicha(id){
        qué corre junto, y abajo los renglones, que son los que se marcan y
        dicen el detalle. */
     avisoCompromisos(etapas)+
+    /* Los condicionales del proyecto (126). Van ARRIBA del Gantt porque son
+       lo que lo explica: si los datos logísticos ocupan 45 días y no 15 es
+       porque acá dice que la caja hay que desarrollarla. */
+    condFichaHtml+
     ganttHtml+
     planHtml+(p.por_plantilla?'':topesHtml)+
 
@@ -1051,6 +1108,16 @@ async function abrirFicha(id){
   document.querySelectorAll("select[data-etapa]").forEach(s=>s.onchange=async()=>{
     try{await api("/etapas/"+s.dataset.etapa,{method:"PATCH",body:JSON.stringify({estado:s.value})});
       await cargarProyectos();abrirFicha(id);}catch(e){aviso(e.message,"bad");}
+  });
+  /* Los condicionales de la ficha (126). Igual que el retrabajo: el servidor
+     recalcula todo y dice a qué día pasó la liberación. */
+  document.querySelectorAll("select[data-preg]").forEach(s=>s.onchange=async()=>{
+    try{
+      const r=await api("/proyectos/"+id+"/respuestas",
+        {method:"PUT",body:JSON.stringify({respuestas:{[s.dataset.preg]:s.value}})});
+      await cargarProyectos();abrirFicha(id);
+      if(r.plan)aviso("La liberación pasa al "+fd(r.plan.liberacion)+" ("+r.plan.dias+" días).","warn");
+    }catch(e){aviso(e.message,"bad");}
   });
   /* El botón de retrabajo (124). El servidor recalcula el proyecto entero y
      devuelve la liberación nueva, así que se avisa cuánto se corrió. */
