@@ -60,8 +60,19 @@ INSERT INTO des_item_reglas (clave, item, efecto, prioridad, nota, actualizado_e
   'En ocho de los nueve: todo producto se da de alta.', now(), 'migración 129'),
  ('base_logisticos',  'Datos logísticos', 'entra', 1,
   'DEDUCIDO. Hoy está en cinco de nueve y falta en los Estándar, pero todo producto nuevo necesita sus datos logísticos. Si en los Estándar se omite a propósito, esta regla sobra.', now(), 'migración 129'),
- ('base_registro',    'Habilitación MSP + Registro', 'entra', 1,
-  'Claudia, 17/12: "todos los productos se deben registrar porque sino no se pueden vender en el mercado local".', now(), 'migración 129'),
+ -- El registro. Claudia, 17/12: "el registro corre solo cuando el producto es
+ -- nuevo". Con lo que dijo antes --"todos los productos se deben registrar
+ -- porque sino no se pueden vender en el mercado local"-- cierra asi: el que ya
+ -- existe YA ESTA registrado, y los noventa dias corren una sola vez. Por eso
+ -- son tres reglas y no una: los tres modos de tener un producto que no
+ -- teniamos. Una modificacion de formula, un cambio de arte o un envase nuevo
+ -- no lo vuelven nuevo, asi que no vuelven a registrar.
+ ('registro_formula_nueva', 'Habilitación MSP + Registro', 'entra', 1,
+  'Una fórmula nueva es un producto que Vessena no tenía.', now(), 'migración 129'),
+ ('registro_importado', 'Habilitación MSP + Registro', 'entra', 1,
+  'Un producto que se trae de afuera tampoco lo teníamos.', now(), 'migración 129'),
+ ('registro_proveedor', 'Habilitación MSP + Registro', 'entra', 1,
+  'Lo mismo con el que fabrica un tercero local.', now(), 'migración 129'),
 
  -- ══ Lo que se fabrica acá ══
  ('loc_plan_prod',    'Alta plan de producción y envasado', 'entra', 1,
@@ -195,7 +206,9 @@ SELECT r.id, x.clave, x.pregunta, x.valor
     ('base_costeo',      'donde_pt', 'local'),
     ('base_idempiere',   'donde_pt', 'local'),
     ('base_logisticos',  'donde_pt', 'local'),
-    ('base_registro',    'donde_pt', 'local'),
+    ('registro_formula_nueva', 'formula',       'nueva'),
+    ('registro_importado',     'donde_pt',      'importado'),
+    ('registro_proveedor',     'quien_fabrica', 'proveedor_externo'),
 
     ('loc_plan_prod',    'quien_fabrica', 'maquila_vessena'),
     ('loc_sensoriales',  'quien_fabrica', 'maquila_vessena'),
@@ -279,12 +292,74 @@ SELECT r.clave || '_imp', r.item, r.efecto, r.prioridad,
        'La misma regla base, para la rama importada.', now(), 'migración 129'
   FROM des_item_reglas r
  WHERE r.clave IN ('base_solicitud','base_liberacion','base_costeo',
-                   'base_idempiere','base_logisticos','base_registro')
+                   'base_idempiere','base_logisticos')
 ON CONFLICT (clave) DO NOTHING;
 
 INSERT INTO des_item_regla_condiciones (regla, regla_clave, pregunta, valor)
 SELECT r.id, r.clave, 'donde_pt', 'importado'
   FROM des_item_reglas r
  WHERE r.clave IN ('base_solicitud_imp','base_liberacion_imp','base_costeo_imp',
-                   'base_idempiere_imp','base_logisticos_imp','base_registro_imp')
+                   'base_idempiere_imp','base_logisticos_imp')
+ON CONFLICT (regla, pregunta, valor) DO NOTHING;
+
+-- ─── Los días que cambian según el caso ─────────────────────────────────────
+--
+-- Hasta acá cada ítem vale lo que dice el catálogo, que se sembró del Complejo
+-- local. Pero el mismo tema no dura lo mismo en todos los casos: la estabilidad
+-- de una fórmula nueva lleva 120 días, la de un cambio de activo 90 y la de un
+-- cambio de color o fragancia 30.
+--
+-- Estos números no los invento: salen de las tres plantillas locales que hoy
+-- cubren los tres casos del árbol, leídas del catálogo real el 17/12/2026.
+--
+--   Complejo · Desarrollo completo          -> fórmula nueva
+--   Estándar · Cambio de activo de la fórmula -> modificación por ahorro de costo
+--   Simple   · Cambio de color o fragancia  -> modificación por fragancia o color
+--
+-- La prioridad es 5 y no 1 para que estas corran después de las que hacen
+-- entrar al ítem: la de prioridad más alta es la última en escribir.
+--
+-- Solo están los que DIFIEREN del catálogo. Un ítem que vale lo mismo en los
+-- tres casos no necesita regla, y escribirla igual sería repetir un número en
+-- dos lugares, que es como después se separan.
+
+INSERT INTO des_item_reglas (clave, item, efecto, dias, prioridad, nota, actualizado_en, actualizado_por) VALUES
+ -- Modificación por ahorro de costo (hoy: Estándar local, cambio de activo)
+ ('dias_costo_idempiere',  'Alta Idempiere',                     'dias', 15, 5, NULL, now(), 'migración 129'),
+ ('dias_costo_plan',       'Alta plan de producción y envasado', 'dias',  7, 5, NULL, now(), 'migración 129'),
+ ('dias_costo_costeo',     'Costeo',                             'dias', 15, 5, NULL, now(), 'migración 129'),
+ ('dias_costo_estab',      'Estabilidad de fórmula',             'dias', 90, 5,
+  'Un cambio de activo lleva estabilidad nueva, pero no la de una fórmula desde cero.', now(), 'migración 129'),
+ ('dias_costo_sensorial',  'Pruebas sensoriales',                'dias', 15, 5, NULL, now(), 'migración 129'),
+
+ -- Modificación por fragancia o color (hoy: Simple local, cambio de color o fragancia)
+ ('dias_frag_idempiere',   'Alta Idempiere',                     'dias',  7, 5, NULL, now(), 'migración 129'),
+ ('dias_frag_plan',        'Alta plan de producción y envasado', 'dias',  7, 5, NULL, now(), 'migración 129'),
+ ('dias_frag_logisticos',  'Datos logísticos',                   'dias',  7, 5, NULL, now(), 'migración 129'),
+ ('dias_frag_desarrollo',  'Desarrollo de fórmula',              'dias', 30, 5, NULL, now(), 'migración 129'),
+ ('dias_frag_estab',       'Estabilidad de fórmula',             'dias', 30, 5,
+  'Cambiar color o fragancia no toca el activo: la estabilidad es la corta.', now(), 'migración 129'),
+ ('dias_frag_sensorial',   'Pruebas sensoriales',                'dias', 20, 5,
+  'Al revés que los demás: una fragancia nueva se evalúa más, no menos.', now(), 'migración 129'),
+ ('dias_frag_solicitud',   'Solicitud de muestras de fragancia', 'dias', 30, 5, NULL, now(), 'migración 129')
+ON CONFLICT (clave) DO NOTHING;
+
+INSERT INTO des_item_regla_condiciones (regla, regla_clave, pregunta, valor)
+SELECT r.id, x.clave, x.pregunta, x.valor
+  FROM (VALUES
+    ('dias_costo_idempiere', 'formula_modif', 'ahorro_costo'),
+    ('dias_costo_plan',      'formula_modif', 'ahorro_costo'),
+    ('dias_costo_costeo',    'formula_modif', 'ahorro_costo'),
+    ('dias_costo_estab',     'formula_modif', 'ahorro_costo'),
+    ('dias_costo_sensorial', 'formula_modif', 'ahorro_costo'),
+
+    ('dias_frag_idempiere',  'formula_modif', 'fragancia_color'),
+    ('dias_frag_plan',       'formula_modif', 'fragancia_color'),
+    ('dias_frag_logisticos', 'formula_modif', 'fragancia_color'),
+    ('dias_frag_desarrollo', 'formula_modif', 'fragancia_color'),
+    ('dias_frag_estab',      'formula_modif', 'fragancia_color'),
+    ('dias_frag_sensorial',  'formula_modif', 'fragancia_color'),
+    ('dias_frag_solicitud',  'formula_modif', 'fragancia_color')
+  ) AS x(clave, pregunta, valor)
+  JOIN des_item_reglas r ON r.clave = x.clave
 ON CONFLICT (regla, pregunta, valor) DO NOTHING;
