@@ -25,6 +25,7 @@ import { exigirPermiso } from '../lib/acceso.js';
 import { puede } from '../lib/permisos.js';
 import { relojLocal, comoDia } from '../lib/tareas.js';
 import { visiblesDe, caminoDe, faltanDe } from '../lib/desarrollos-flujo.js';
+import { exigirTokenSync } from '../lib/auth.js';
 import {
     PLAZOS, DESCUENTO_MAQUILA, TIPOS, ORIGENES, ESTADOS, ESTADOS_ACTIVOS,
     CADENAS, LINEAS, LINEAS_EXIGIDAS, MESES_AVISO_LINEA, MOTIVOS_REPROGRAMACION,
@@ -936,6 +937,41 @@ rutasDesarrollos.post('/simular', leer, async (req, res, next) => {
  * como complejo por una respuesta que ya no se le pregunta. Las respuestas de
  * la rama abandonada no se borran -- si vuelve, estan -- pero no pesan.
  */
+/**
+ * El catalogo entero, tal como esta cargado. Solo lectura.
+ *
+ * Existe porque el motor de flujo (127) necesita escribirse contra lo que HAY,
+ * no contra lo que dicen las migraciones. Son cuarenta migraciones con sesenta
+ * UPDATE encima: reconstruir el estado replicandolas es adivinar, y en este
+ * modulo los dias son fechas comprometidas con Comercial.
+ *
+ * Va con el token de sync y no con sesion porque se lee desde afuera, igual que
+ * /api/correo/estado. No devuelve nada de nadie: nombres de temas, dias y
+ * dependencias.
+ */
+rutasDesarrollos.get('/catalogo', exigirTokenSync, async (_req, res, next) => {
+    try {
+        const [items, plantillas, empaque, variantes, preguntas, caminos] = await Promise.all([
+            consultar(`SELECT * FROM des_items ORDER BY bloque, orden, etapa`),
+            consultar(`SELECT tipo, origen, clase, orden, bloque, etapa, dias, aplica, rol,
+                              opcional, carril, offset_dias, depende_de, termina_con,
+                              empieza_con, pronto_para, retrabajos_max, es_empaque
+                         FROM des_plantillas ORDER BY tipo, origen, clase NULLS FIRST, orden`),
+            consultar(`SELECT * FROM des_plantillas_empaque ORDER BY tipo, origen, tipo_producto, variante, orden`),
+            consultar(`SELECT * FROM des_plantillas_variante ORDER BY etapa, pregunta, valor`),
+            consultar(`SELECT * FROM des_preguntas ORDER BY orden, clave`),
+            consultar(`SELECT r.clave, r.camino, r.prioridad, r.nota,
+                              jsonb_agg(jsonb_build_object('pregunta', c.pregunta, 'valor', c.valor)) AS condiciones
+                         FROM des_camino_reglas r
+                         LEFT JOIN des_camino_regla_condiciones c ON c.regla = r.clave
+                        GROUP BY r.clave, r.camino, r.prioridad, r.nota
+                        ORDER BY r.prioridad DESC, r.clave`),
+        ]);
+        res.json({ items: items.rows, plantillas: plantillas.rows, empaque: empaque.rows,
+                   variantes: variantes.rows, preguntas: preguntas.rows, caminos: caminos.rows });
+    } catch (e) { next(e); }
+});
+
 rutasDesarrollos.post('/flujo', leer, async (req, res, next) => {
     try {
         const [arbol, reglas] = await Promise.all([arbolFlujo(), reglasCamino()]);
