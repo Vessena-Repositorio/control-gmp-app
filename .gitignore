@@ -1,3 +1,9 @@
 node_modules/
 .env
 *.local
+
+# Informes generados para mirar, no para versionar: el repo es publico.
+Desarrollos-posibilidades.pdf
+Anexo-Capacitaciones-Auditorias.pdf
+Anexo-NC-Desvios-CAPA.pdf
+Flujo-desarrollos.html
