@@ -942,34 +942,42 @@ rutasDesarrollos.post('/simular', leer, async (req, res, next) => {
  *
  * Existe porque el motor de flujo (127) necesita escribirse contra lo que HAY,
  * no contra lo que dicen las migraciones. Son cuarenta migraciones con sesenta
- * UPDATE encima: reconstruir el estado replicandolas es adivinar, y en este
- * modulo los dias son fechas comprometidas con Comercial.
+ * UPDATE encima: al reconstruir el estado desde los archivos, los caminos
+ * complejos aparecen con los temas agrupados que migraciones posteriores
+ * partieron, y escribir sesenta reglas sobre eso seria adivinar.
  *
  * Va con el token de sync y no con sesion porque se lee desde afuera, igual que
  * /api/correo/estado. No devuelve nada de nadie: nombres de temas, dias y
  * dependencias.
+ *
+ * Cada tabla se consulta por separado y SELECT *. La primera version nombraba
+ * las columnas y devolvio un 500 que desde afuera no se podia diagnosticar: sin
+ * acceso al log del contenedor, un error unico para seis consultas no dice cual
+ * fallo. Asi, una tabla que no este o que no se pueda leer sale como un error
+ * propio y las otras cinco llegan igual.
  */
-rutasDesarrollos.get('/catalogo', exigirTokenSync, async (_req, res, next) => {
-    try {
-        const [items, plantillas, empaque, variantes, preguntas, caminos] = await Promise.all([
-            consultar(`SELECT * FROM des_items ORDER BY bloque, orden, etapa`),
-            consultar(`SELECT tipo, origen, clase, orden, bloque, etapa, dias, aplica, rol,
-                              opcional, carril, offset_dias, depende_de, termina_con,
-                              empieza_con, pronto_para, retrabajos_max, es_empaque
-                         FROM des_plantillas ORDER BY tipo, origen, clase NULLS FIRST, orden`),
-            consultar(`SELECT * FROM des_plantillas_empaque ORDER BY tipo, origen, tipo_producto, variante, orden`),
-            consultar(`SELECT * FROM des_plantillas_variante ORDER BY etapa, pregunta, valor`),
-            consultar(`SELECT * FROM des_preguntas ORDER BY orden, clave`),
-            consultar(`SELECT r.clave, r.camino, r.prioridad, r.nota,
-                              jsonb_agg(jsonb_build_object('pregunta', c.pregunta, 'valor', c.valor)) AS condiciones
-                         FROM des_camino_reglas r
-                         LEFT JOIN des_camino_regla_condiciones c ON c.regla = r.clave
-                        GROUP BY r.clave, r.camino, r.prioridad, r.nota
-                        ORDER BY r.prioridad DESC, r.clave`),
-        ]);
-        res.json({ items: items.rows, plantillas: plantillas.rows, empaque: empaque.rows,
-                   variantes: variantes.rows, preguntas: preguntas.rows, caminos: caminos.rows });
-    } catch (e) { next(e); }
+rutasDesarrollos.get('/catalogo', exigirTokenSync, async (_req, res) => {
+    const tablas = {
+        items: 'SELECT * FROM des_items',
+        plantillas: 'SELECT * FROM des_plantillas',
+        empaque: 'SELECT * FROM des_plantillas_empaque',
+        variantes: 'SELECT * FROM des_plantillas_variante',
+        preguntas: 'SELECT * FROM des_preguntas',
+        camino_reglas: 'SELECT * FROM des_camino_reglas',
+        camino_condiciones: 'SELECT * FROM des_camino_regla_condiciones',
+        item_reglas: 'SELECT * FROM des_item_reglas',
+        item_condiciones: 'SELECT * FROM des_item_regla_condiciones',
+    };
+    const salida = {};
+    for (const [nombre, sql] of Object.entries(tablas)) {
+        try {
+            const { rows } = await consultar(sql);
+            salida[nombre] = rows;
+        } catch (e) {
+            salida[nombre] = { error: e.message };
+        }
+    }
+    res.json(salida);
 });
 
 rutasDesarrollos.post('/flujo', leer, async (req, res, next) => {
