@@ -24,6 +24,7 @@ import { consultar, enTransaccion } from '../db.js';
 import { exigirPermiso } from '../lib/acceso.js';
 import { puede } from '../lib/permisos.js';
 import { relojLocal, comoDia } from '../lib/tareas.js';
+import { visiblesDe, caminoDe, faltanDe } from '../lib/desarrollos-flujo.js';
 import {
     PLAZOS, DESCUENTO_MAQUILA, TIPOS, ORIGENES, ESTADOS, ESTADOS_ACTIVOS,
     CADENAS, LINEAS, LINEAS_EXIGIDAS, MESES_AVISO_LINEA, MOTIVOS_REPROGRAMACION,
@@ -406,6 +407,44 @@ async function respuestasValidas(crudas, cliente) {
         if (vale) m.set(r.clave, v);
     }
     return m;
+}
+
+/* ───────── El motor de flujo (127 y 128) ───────── */
+
+/**
+ * El arbol de preguntas del flujo.
+ *
+ * Son las del 128, no los condicionales del 126. Se distinguen porque las del
+ * arbol no cuelgan de un tema del plan: cuando se preguntan todavia no hay
+ * plan. `caja` cae de los dos lados -- tiene si_lleva viejo y enganche nuevo --
+ * y por eso la condicion mira las dos cosas.
+ */
+async function arbolFlujo(cliente) {
+    const q = cliente ? cliente.query.bind(cliente) : consultar;
+    const { rows } = await q(
+        `SELECT clave, titulo, ayuda, opciones, orden,
+                abre_si_pregunta, abre_si_valores
+           FROM des_preguntas
+          WHERE aplica
+            AND (si_lleva IS NULL OR abre_si_pregunta IS NOT NULL)
+          ORDER BY orden, clave`);
+    return rows;
+}
+
+/** Las reglas que deducen el camino, cada una con sus condiciones. */
+async function reglasCamino(cliente) {
+    const q = cliente ? cliente.query.bind(cliente) : consultar;
+    const { rows } = await q(
+        `SELECT r.clave, r.camino, r.prioridad, r.nota,
+                COALESCE(
+                    jsonb_agg(jsonb_build_object('pregunta', c.pregunta, 'valor', c.valor))
+                        FILTER (WHERE c.regla IS NOT NULL),
+                    '[]'::jsonb) AS condiciones
+           FROM des_camino_reglas r
+           LEFT JOIN des_camino_regla_condiciones c ON c.regla = r.clave
+          WHERE r.aplica
+          GROUP BY r.clave, r.camino, r.prioridad, r.nota`);
+    return rows;
 }
 
 /**
@@ -881,6 +920,53 @@ rutasDesarrollos.post('/simular', leer, async (req, res, next) => {
 });
 
 // ─── Proyectos ──────────────────────────────────────────────────────────────
+
+/**
+ * Que preguntar y que camino sale. No guarda nada.
+ *
+ * La pantalla del alta la llama cada vez que se contesta algo: manda todo lo
+ * contestado hasta ese momento y recibe que preguntas corresponde mostrar
+ * ahora y que camino salio. Asi la matriz del flujograma vive en un solo lugar
+ * -- aca -- y no escrita de nuevo en la pagina, que es como dos reglas iguales
+ * empiezan a separarse.
+ *
+ * Solo cuentan las respuestas de preguntas VISIBLES. Sin eso una rama
+ * abandonada decidiria el camino: quien contesta "local", dice que la formula
+ * es nueva y despues se pasa a "importado" tendria un importado clasificado
+ * como complejo por una respuesta que ya no se le pregunta. Las respuestas de
+ * la rama abandonada no se borran -- si vuelve, estan -- pero no pesan.
+ */
+rutasDesarrollos.post('/flujo', leer, async (req, res, next) => {
+    try {
+        const [arbol, reglas] = await Promise.all([arbolFlujo(), reglasCamino()]);
+        const dadas = await respuestasValidas(req.body && req.body.respuestas);
+        const visibles = visiblesDe(arbol, dadas);
+
+        const vistas = new Map();
+        for (const p of visibles) {
+            if (dadas.has(p.clave)) vistas.set(p.clave, dadas.get(p.clave));
+        }
+
+        const { camino, regla } = caminoDe(reglas, vistas);
+        const falta = faltanDe(visibles, vistas);
+
+        res.json({
+            preguntas: visibles,
+            respuestas: Object.fromEntries(vistas),
+            camino,
+            /* Por que dio ese camino. La pantalla lo muestra: Claudia tiene que
+               poder discutir la clasificacion, y para eso necesita ver la regla
+               que la produjo y no solo el resultado. */
+            regla,
+            nota: (reglas.find((r) => r.clave === regla) || {}).nota || null,
+            falta,
+            /* El origen no se pregunta dos veces: sale de la primera respuesta
+               del arbol y la pantalla lo escribe en el campo de siempre. */
+            origen: vistas.get('donde_pt') || null,
+            completo: !falta.length && !!camino,
+        });
+    } catch (e) { next(e); }
+});
 
 rutasDesarrollos.get('/proyectos', leer, async (_req, res, next) => {
     try {
