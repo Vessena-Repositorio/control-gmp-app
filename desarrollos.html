@@ -408,17 +408,20 @@ function formAlta(){
     '<div class="md-cab"><div><h2>Nuevo proyecto</h2>'+
       '<p class="nota">La clasificación define el plazo y con él la fecha objetivo. Se clasifica por lo que el proyecto exige, no por el producto.</p></div>'+
       '<button class="btn g" onclick="cerrarModal()">Cerrar</button></div>'+
-    '<h3>1 · Qué exige el proyecto</h3>'+
-    '<div class="card" style="margin:0 0 12px;padding:12px 14px">'+
-      '<label class="chk" style="display:block;margin-bottom:7px"><input type="radio" name="q" value="Complejo"> '+
-        '<b>La fórmula se crea desde cero</b><div class="aviso-dato">Arrastra estabilidad, molde de envase o tapa, arte y equipamiento. → <b>Complejo</b></div></label>'+
-      '<label class="chk" style="display:block;margin-bottom:7px"><input type="radio" name="q" value="Estandar"> '+
-        '<b>Lo fabrica un tercero, o varía el activo de una fórmula existente</b><div class="aviso-dato">Si varía el activo requiere nueva estabilidad. → <b>Estándar</b></div></label>'+
-      '<label class="chk" style="display:block"><input type="radio" name="q" value="Simple"> '+
-        '<b>Solo cambia el arte, el color o la esencia</b><div class="aviso-dato">También la maquila para marcas de terceros y los importados donde solo cambia la presentación. → <b>Simple</b></div></label>'+
-      '<div class="aviso-dato" style="margin-top:9px;border-top:1px solid var(--brdL);padding-top:8px">'+
-        '<b>La línea divisoria:</b> si se toca el activo lleva estabilidad y es Estándar. Si solo cambia color, esencia o arte, es Simple.</div>'+
-    '</div>'+
+    /* El arbol de preguntas (128). Reemplaza a los tres radios donde se elegia
+       el camino a mano: ahora se contesta y el camino SALE. El flujograma lo
+       dibujo Claudia el 17/12/2026 y lo que decidio no fue el dibujo sino el
+       sentido: "los caminos del flujo deben llevarlos a desarrollos complejos,
+       estandar o simples dependiendo la respuesta de los rombos".
+
+       Las preguntas no estan escritas aca. Vienen del servidor en cada
+       respuesta, porque el arbol vive en la base y la matriz que deduce el
+       camino tambien: dos copias de la misma regla se separan con el tiempo. */
+    '<h3>1 · Qué tipo de desarrollo es</h3>'+
+    '<div class="ctx-help" style="margin-bottom:10px">No se elige el camino: se contesta y el camino sale. '+
+      'Cada respuesta abre las que siguen, así que al principio hay pocas.</div>'+
+    '<div id="f-flujo"></div>'+
+    '<div id="f-camino" class="ctx-help" style="margin:0 0 12px">Contestá la primera y seguimos.</div>'+
     '<div id="sub-activo" hidden><label class="chk" style="margin-bottom:10px">'+
       '<input type="checkbox" id="f-activo"> Varía el activo de la fórmula (lleva estabilidad)</label></div>'+
     /* La cuarta pregunta (112): adentro de un mismo tipo hay desarrollos que
@@ -646,7 +649,7 @@ function formAlta(){
         maquila:maq,fecha_ingreso:ing,
         empaque_tipo:$("#f-etipo").value||null,empaque_origen:$("#f-eori").value||null,
         empaque_variante:$("#f-evar").value||null,
-        respuestas:condRespuestas(),
+        respuestas:Object.assign({},flujoVistas,condRespuestas()),
         temas_excluidos:temasExcluidos()})});
       pintarCondicionales(r.preguntas);
       if(!r.fecha_objetivo){$("#calc").className="ctx-help warn";
@@ -696,11 +699,81 @@ function formAlta(){
     }catch(e){$("#calc").className="ctx-help bad";$("#calc").textContent=e.message;}
   };
 
-  d.querySelectorAll('input[name=q]').forEach(r=>r.onchange=()=>{
-    tipo=r.value;
+  /* El árbol de preguntas (128).
+
+     Se manda todo lo contestado y el servidor devuelve qué corresponde
+     preguntar AHORA y qué camino salió. Se redibuja entero en cada respuesta
+     porque cambiar una de arriba puede cerrar media rama de abajo, y dejar en
+     pantalla preguntas que ya no corresponden es peor que el parpadeo.
+
+     `flujoResp` guarda todo, incluso lo de una rama que se abandonó: si se
+     vuelve a ella, las respuestas están. Pero al proyecto se le guarda solo lo
+     que el servidor declaró visible, que es lo que devuelve en `respuestas`. */
+  const flujoResp={};
+  let flujoVistas={},flujoFalta=[];
+  const NOMBRE_CAMINO={Complejo:"Complejo",Estandar:"Estándar",Simple:"Simple"};
+
+  const pintarFlujo=async()=>{
+    let r;
+    try{
+      r=await api("/flujo",{method:"POST",body:JSON.stringify({respuestas:flujoResp})});
+    }catch(e){
+      $("#f-camino").className="ctx-help bad";
+      $("#f-camino").textContent="No pude leer las preguntas: "+e.message;
+      return;
+    }
+    flujoVistas=r.respuestas||{};
+    flujoFalta=r.falta||[];
+
+    $("#f-flujo").innerHTML=(r.preguntas||[]).map(p=>
+      '<div class="card" style="margin:0 0 8px;padding:10px 12px">'+
+        '<b>'+esc(p.titulo)+'</b>'+
+        (p.ayuda?'<div class="aviso-dato">'+esc(p.ayuda)+'</div>':"")+
+        '<div style="margin-top:7px">'+
+        (p.opciones||[]).map(o=>
+          '<label class="chk" style="display:block;margin-bottom:4px">'+
+            '<input type="radio" name="fl-'+esc(p.clave)+'" data-preg="'+esc(p.clave)+'" '+
+              'value="'+esc(o.valor)+'"'+(flujoVistas[p.clave]===o.valor?" checked":"")+'> '+
+            esc(o.etiqueta)+
+            (o.ayuda?'<div class="aviso-dato">'+esc(o.ayuda)+'</div>':"")+
+          '</label>').join("")+
+        '</div>'+
+      '</div>').join("");
+    $("#f-flujo").querySelectorAll("[data-preg]").forEach(i=>{
+      i.onchange=()=>{flujoResp[i.dataset.preg]=i.value;pintarFlujo();};
+    });
+
+    /* El camino que salió, con la regla que lo produjo. Se muestra la regla
+       porque Claudia tiene que poder discutir una clasificación, y para eso
+       necesita ver de dónde salió y no solo el resultado. */
+    tipo=r.camino||"";
     $("#sub-activo").hidden=tipo!=="Estandar";
+
+    /* El origen no se pregunta dos veces: sale de la primera respuesta del
+       árbol y se escribe en el campo de siempre, que queda bloqueado. */
+    if(r.origen){$("#f-ori").value=r.origen;$("#f-ori").disabled=true;}
+    else{$("#f-ori").disabled=false;}
+
+    const c=$("#f-camino");
+    if(r.camino){
+      c.className="ctx-help ok";
+      c.innerHTML='Con esto el desarrollo es <b>'+esc(NOMBRE_CAMINO[r.camino]||r.camino)+'</b>.'+
+        (r.nota?'<div class="aviso-dato">'+esc(r.nota)+'</div>':"")+
+        (flujoFalta.length?'<div class="aviso-dato">Faltan '+flujoFalta.length+
+          ' respuestas y el camino puede cambiar.</div>':"");
+    }else if(flujoFalta.length){
+      c.className="ctx-help";
+      c.textContent="Seguí contestando y te digo qué camino sale.";
+    }else{
+      /* Contestado todo y sin camino: no se toca ni la fórmula ni el empaque.
+         No es un error del formulario, es que no hay desarrollo que abrir. */
+      c.className="ctx-help bad";
+      c.textContent="Con estas respuestas no hay nada que desarrollar: ni la fórmula ni el material de empaque se tocan.";
+    }
     recalc();
-  });
+  };
+  pintarFlujo();
+
   ["f-ori","f-ing","f-etipo","f-eori","f-evar"].forEach(id=>$("#"+id).onchange=recalc);
   $("#f-maq").onchange=recalc;
   $("#f-exc").onchange=e=>{$("#exc-campos").hidden=!e.target.checked;};
@@ -716,7 +789,10 @@ function formAlta(){
       varia_activo:$("#f-activo")?$("#f-activo").checked:false,
       empaque_tipo:$("#f-etipo").value||null,empaque_origen:$("#f-eori").value||null,
       empaque_variante:$("#f-evar").value||null,
-      respuestas:condRespuestas(),
+      /* Las del arbol (128) y las condicionales (126) van juntas: son filas
+         de la misma tabla. Del arbol se mandan solo las visibles, que es lo
+         que el servidor declaro, y no lo que quedo de una rama abandonada. */
+      respuestas:Object.assign({},flujoVistas,condRespuestas()),
       temas_excluidos:temasExcluidos(),
       fecha_ingreso:$("#f-ing").value||null,linea:$("#f-lin2").value||null,
       precio_posicion:$("#f-pre").value,costo_objetivo:$("#f-cos").value,
