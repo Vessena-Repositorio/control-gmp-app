@@ -98,3 +98,66 @@ export function caminoDe(reglas, resp) {
 export function faltanDe(visibles, resp) {
     return visibles.filter((p) => !resp.has(p.clave)).map((p) => p.clave);
 }
+
+/**
+ * El plan: qué ítems entran, dado lo contestado.
+ *
+ * Cada regla que se cumple entera toca un ítem. Se aplican de menor a mayor
+ * prioridad para que la de prioridad más alta sea la última en escribir, y
+ * 'no_entra' gana sobre todo lo demás: es lo que permite escribir un "salvo
+ * que" sin reescribir las reglas que ya estaban.
+ *
+ * Las dependencias se podan contra lo que realmente entró. Es lo que hace que
+ * funcione la regla que dictó Claudia el 17/12: "si son las existentes entonces
+ * esos tiempos de solicitud y arribo de materias primas no corre". El
+ * desarrollo de fórmula espera a la solicitud de muestras de MP; si las MP son
+ * existentes esa solicitud no entra, y si la dependencia quedara apuntándole,
+ * el motor de fechas esperaría a un tema que no existe.
+ *
+ * @param {Array} items   el catálogo (des_items)
+ * @param {Array} reglas  las reglas con sus condiciones
+ * @param {Map}   resp    respuestas de preguntas visibles
+ * @returns {Array} los ítems del plan, ordenados por tramo
+ */
+export function itemsDe(items, reglas, resp) {
+    const porNombre = new Map(items.map((i) => [i.etapa, i]));
+    const dentro = new Map();
+    const fuera = new Set();
+
+    const ordenadas = [...reglas].sort(
+        (a, b) => (a.prioridad || 0) - (b.prioridad || 0) || String(a.clave).localeCompare(String(b.clave)));
+
+    for (const r of ordenadas) {
+        const cond = r.condiciones || [];
+        if (!cond.length) continue;
+        if (!cond.every((c) => resp.get(c.pregunta) === c.valor)) continue;
+
+        if (r.efecto === 'no_entra') { fuera.add(r.item); continue; }
+
+        const base = porNombre.get(r.item);
+        if (!base || base.aplica === false) continue;
+
+        const actual = dentro.get(r.item) || { ...base };
+        if (r.efecto === 'dias' && r.dias != null) actual.dias = r.dias;
+        if (r.efecto === 'depende' && r.depende_de) actual.depende_de = r.depende_de;
+        dentro.set(r.item, actual);
+    }
+
+    for (const e of fuera) dentro.delete(e);
+
+    const nombres = new Set(dentro.keys());
+    for (const it of dentro.values()) {
+        if (Array.isArray(it.depende_de)) {
+            it.depende_de = it.depende_de.filter((d) => nombres.has(d));
+        }
+        /* Lo mismo con las relaciones de a uno. Un termina_con o un empieza_con
+           que apunta a un tema que no entró no es una dependencia rota: es una
+           relación que dejó de tener sentido. */
+        for (const k of ['termina_con', 'empieza_con', 'pronto_para']) {
+            if (it[k] && !nombres.has(it[k])) it[k] = null;
+        }
+    }
+
+    return [...dentro.values()].sort(
+        (a, b) => (a.bloque - b.bloque) || (a.orden - b.orden) || a.etapa.localeCompare(b.etapa));
+}
