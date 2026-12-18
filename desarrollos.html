@@ -438,7 +438,11 @@ function formAlta(){
       '<label class="fd"><span>Marca</span><input class="in" id="f-mar" placeholder="ej: Cristal"></label>'+
     '</div>'+
     '<div class="tres">'+
-      '<label class="fd"><span>Origen</span><select class="in" id="f-ori">'+
+      /* El origen sale del arbol (128): la primera pregunta es donde se fabrica
+         el producto terminado. Claudia, 18/12: "origen hay que sacarlo". El
+         select queda en el DOM, oculto y autocompletado solo, porque el alta lo
+         manda igual al servidor y los indicadores agrupan por origen. */
+      '<label class="fd" id="ori-bloque" hidden><span>Origen</span><select class="in" id="f-ori">'+
         '<option value="">—</option><option value="local">Local</option><option value="importado">Importado</option></select></label>'+
       '<label class="fd"><span>Fecha de ingreso</span><input class="in" type="date" id="f-ing"></label>'+
       '<label class="fd"><span>Línea de envasado</span><select class="in" id="f-lin2"><option value="">—</option>'+
