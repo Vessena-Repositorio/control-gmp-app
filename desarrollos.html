@@ -664,7 +664,7 @@ function formAlta(){
         maquila:maq,fecha_ingreso:ing,
         empaque_tipo:$("#f-etipo").value||null,empaque_origen:$("#f-eori").value||null,
         empaque_variante:$("#f-evar").value||null,
-        respuestas:Object.assign({},flujoVistas,condRespuestas()),
+        respuestas:Object.assign({},condRespuestas(),flujoVistas),
         temas_excluidos:temasExcluidos()})});
       pintarCondicionales(r.preguntas);
       if(!r.fecha_objetivo){$("#calc").className="ctx-help warn";
@@ -808,7 +808,7 @@ function formAlta(){
       /* Las del arbol (128) y las condicionales (126) van juntas: son filas
          de la misma tabla. Del arbol se mandan solo las visibles, que es lo
          que el servidor declaro, y no lo que quedo de una rama abandonada. */
-      respuestas:Object.assign({},flujoVistas,condRespuestas()),
+      respuestas:Object.assign({},condRespuestas(),flujoVistas),
       temas_excluidos:temasExcluidos(),
       fecha_ingreso:$("#f-ing").value||null,linea:$("#f-lin2").value||null,
       precio_posicion:$("#f-pre").value,costo_objetivo:$("#f-cos").value,

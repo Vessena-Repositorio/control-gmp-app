@@ -666,7 +666,16 @@ async function porFlujo(p, cliente, ajustes, respuestas) {
         etapas,
         excluidos,
         camino,
-        preguntas: visibles,
+        /* Vacio a proposito. El motor viejo devolvia aca las preguntas
+           condicionales (126) y la pantalla las dibujaba en su propio bloque.
+           En el flujo las preguntas ya las pide y las dibuja /flujo, arriba:
+           devolverlas tambien aca las mostraba DOS VECES, cada copia con su
+           memoria, y la de abajo --que no sabia lo contestado en el arbol-- era
+           la que pisaba al mandar. Claudia, 18/12: "seleccione maquinaria no y
+           aparecio que si". */
+        preguntas: [],
+        /* Las del arbol, aparte, para quien las necesite sin volver a pedirlas. */
+        preguntas_flujo: visibles,
         respuestas: Object.fromEntries(vistas),
     };
 }
