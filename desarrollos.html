@@ -670,14 +670,7 @@ function formAlta(){
       if(!r.fecha_objetivo){$("#calc").className="ctx-help warn";
         $("#calc").textContent="No hay plantilla cargada para "+tipo+" "+ori+". Cargala en la pantalla Plantillas.";return;}
       $("#calc").className="ctx-help ok";
-      $("#calc").innerHTML='<b>'+fd(r.fecha_objetivo)+'</b> — '+r.dias+' días ('+String(r.meses).replace(".",",")+' meses) desde el ingreso, según la plantilla.'+
-        /* Las dos cifras a la vista. Si la plantilla y el Comité no coinciden,
-           lo decimos acá y no cuando el proyecto ya está atrasado. */
-        (r.difiere!==null&&Math.abs(r.difiere)>=0.5
-          ? '<div class="aviso-dato" style="color:var(--wrn);margin-top:6px">El plazo del Comité para '+
-            esc(tipo==="Estandar"?"Estándar":tipo)+' '+esc(ori)+' es <b>'+r.panel_meses+' meses</b>: '+
-            (r.difiere>0?"la plantilla da "+String(r.difiere).replace(".",",")+" meses más"
-                        :"la plantilla da "+String(Math.abs(r.difiere)).replace(".",",")+" meses menos")+'.</div>':"")+
+      $("#calc").innerHTML='<b>'+fd(r.fecha_objetivo)+'</b> — '+r.dias+' días ('+String(r.meses).replace(".",",")+' meses) desde el ingreso.'+
         /* El Gantt antes de la lista: la fecha objetivo sola no dice si el
            plan es razonable, y acá se ve cuánto de todo es una sola cadena
            larga. Sin marcar "hoy" ni pintar atrasos: el proyecto todavía no
