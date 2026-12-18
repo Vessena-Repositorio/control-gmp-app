@@ -24,7 +24,7 @@ import { consultar, enTransaccion } from '../db.js';
 import { exigirPermiso } from '../lib/acceso.js';
 import { puede } from '../lib/permisos.js';
 import { relojLocal, comoDia } from '../lib/tareas.js';
-import { visiblesDe, caminoDe, faltanDe, itemsDe } from '../lib/desarrollos-flujo.js';
+import { visiblesDe, caminoDe, faltanDe, itemsDe, RESPUESTAS_EXTERNAS } from '../lib/desarrollos-flujo.js';
 import { exigirTokenSync } from '../lib/auth.js';
 import {
     PLAZOS, DESCUENTO_MAQUILA, TIPOS, ORIGENES, ESTADOS, ESTADOS_ACTIVOS,
@@ -411,6 +411,13 @@ async function respuestasValidas(crudas, cliente) {
         if (!v) continue;
         const vale = (r.opciones || []).some((o) => o.valor === v);
         if (vale) m.set(r.clave, v);
+    }
+    /* Las que no son preguntas sino campos del formulario (142). No estan en
+       des_preguntas, asi que el bucle de arriba no las ve, pero el arbol
+       cuelga ramas de ellas. Se validan igual: solo si o no. */
+    for (const clave of RESPUESTAS_EXTERNAS) {
+        const v = texto(crudas[clave], 60);
+        if (v === 'si' || v === 'no') m.set(clave, v);
     }
     return m;
 }

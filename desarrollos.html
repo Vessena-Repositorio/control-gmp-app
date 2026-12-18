@@ -664,7 +664,7 @@ function formAlta(){
         maquila:maq,fecha_ingreso:ing,
         empaque_tipo:$("#f-etipo").value||null,empaque_origen:$("#f-eori").value||null,
         empaque_variante:$("#f-evar").value||null,
-        respuestas:Object.assign({},condRespuestas(),flujoVistas),
+        respuestas:Object.assign({},condRespuestas(),flujoVistas,{linea_tercerizado:lineaTerc()}),
         temas_excluidos:temasExcluidos()})});
       pintarCondicionales(r.preguntas);
       if(!r.fecha_objetivo){$("#calc").className="ctx-help warn";
@@ -721,10 +721,15 @@ function formAlta(){
   let flujoVistas={},flujoFalta=[];
   const NOMBRE_CAMINO={Complejo:"Complejo",Estandar:"Estándar",Simple:"Simple"};
 
+  /* La línea de envasado no es una pregunta del árbol, es un campo del
+     formulario, pero el árbol cuelga de ella el bloque del tercerizado (142).
+     Se manda como una respuesta más en vez de volver a preguntar lo mismo. */
+  const lineaTerc=()=>($("#f-lin2")&&$("#f-lin2").value==="Tercerizado")?"si":"no";
+
   const pintarFlujo=async()=>{
     let r;
     try{
-      r=await api("/flujo",{method:"POST",body:JSON.stringify({respuestas:flujoResp})});
+      r=await api("/flujo",{method:"POST",body:JSON.stringify({respuestas:Object.assign({},flujoResp,{linea_tercerizado:lineaTerc()})})});
     }catch(e){
       $("#f-camino").className="ctx-help bad";
       $("#f-camino").textContent="No pude leer las preguntas: "+e.message;
@@ -783,6 +788,8 @@ function formAlta(){
   pintarFlujo();
 
   ["f-ori","f-ing","f-etipo","f-eori","f-evar"].forEach(id=>$("#"+id).onchange=recalc);
+  // La línea abre o cierra el bloque del tercerizado, así que repinta el árbol.
+  $("#f-lin2").onchange=pintarFlujo;
   $("#f-maq").onchange=recalc;
   $("#f-exc").onchange=e=>{$("#exc-campos").hidden=!e.target.checked;};
 
@@ -801,7 +808,7 @@ function formAlta(){
       /* Las del arbol (128) y las condicionales (126) van juntas: son filas
          de la misma tabla. Del arbol se mandan solo las visibles, que es lo
          que el servidor declaro, y no lo que quedo de una rama abandonada. */
-      respuestas:Object.assign({},condRespuestas(),flujoVistas),
+      respuestas:Object.assign({},condRespuestas(),flujoVistas,{linea_tercerizado:lineaTerc()}),
       temas_excluidos:temasExcluidos(),
       fecha_ingreso:$("#f-ing").value||null,linea:$("#f-lin2").value||null,
       precio_posicion:$("#f-pre").value,costo_objetivo:$("#f-cos").value,

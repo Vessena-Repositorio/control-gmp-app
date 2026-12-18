@@ -16,6 +16,24 @@
  */
 
 /**
+ * Respuestas que NO salen del árbol sino de un campo del formulario.
+ *
+ * `linea_tercerizado` lo manda la pantalla mirando la línea de envasado
+ * elegida. Claudia, 18/12/2026: "si la linea es tercerizado necesito que
+ * pregunte (...) es como otro bloque que se prende solo si la linea es
+ * tercerizado".
+ *
+ * La alternativa era agregar al árbol una pregunta "¿es tercerizado?", y eso
+ * es justo lo que hay que evitar: sería la misma definición en dos lugares,
+ * que es como se llegó a que eligiera "maquinaria no" y apareciera que sí.
+ *
+ * Es una lista cerrada y no "cualquier clave desconocida" a propósito: una
+ * pregunta que cuelgue de un padre mal escrito tiene que seguir sin mostrarse
+ * nunca, no mostrarse siempre.
+ */
+export const RESPUESTAS_EXTERNAS = new Set(['linea_tercerizado']);
+
+/**
  * Las preguntas que corresponde mostrar, dado lo contestado hasta ahora.
  *
  * Una pregunta se muestra si no cuelga de nadie, o si su padre está visible Y
@@ -41,7 +59,13 @@ export function visiblesDe(arbol, resp) {
         let cambio = false;
         for (const p of arbol) {
             if (!p.abre_si_pregunta) continue;
-            const padreVisible = visible.get(p.abre_si_pregunta) === true;
+            /* Un padre que no está en el árbol es un campo del formulario
+               (RESPUESTAS_EXTERNAS): no se "muestra", así que se lo toma por
+               presente y lo único que decide es lo que vino contestado. */
+            const externa = RESPUESTAS_EXTERNAS.has(p.abre_si_pregunta)
+                && !visible.has(p.abre_si_pregunta);
+            const padreVisible = externa || visible.get(p.abre_si_pregunta) === true;
+
             const valorPadre = resp.get(p.abre_si_pregunta);
             const abre = padreVisible && (p.abre_si_valores || []).includes(valorPadre);
             if (visible.get(p.clave) !== abre) { visible.set(p.clave, abre); cambio = true; }
