@@ -649,7 +649,14 @@ async function porFlujo(p, cliente, ajustes, respuestas) {
     const base = itemsDe(items, reglasIt, vistas);
     const excluidos = excluidosValidos(p.temas_excluidos, base);
     const quedan = excluidos.length ? base.filter((e) => !excluidos.includes(e.etapa)) : base;
-    const etapas = conAjustesDelProyecto(quedan, ajustes);
+    /* El orden se renumera corrido. En des_items `orden` ordena ADENTRO del
+       tramo, asi que dos temas de tramos distintos pueden compartirlo sin que
+       eso sea un error. Las etapas del proyecto, en cambio, llevan UNIQUE
+       (proyecto_id, orden) y crearEtapas inserta con ON CONFLICT DO NOTHING:
+       sin renumerar, el segundo tema con el mismo orden no se escribiria y el
+       plan quedaria incompleto sin avisar. */
+    const etapas = conAjustesDelProyecto(quedan, ajustes)
+        .map((e, i) => ({ ...e, orden: i + 1 }));
     const dias = duracionDe(etapas);
     const { camino } = caminoDe(reglasCam, vistas);
 
@@ -1046,6 +1053,40 @@ rutasDesarrollos.post('/simular', leer, async (req, res, next) => {
  * fallo. Asi, una tabla que no este o que no se pueda leer sale como un error
  * propio y las otras cinco llegan igual.
  */
+/**
+ * Correr el motor de flujo sin sesion, para ver que devuelve y que falla.
+ *
+ * Existe porque el 18/12 el alta devolvio "error interno del servidor" al
+ * calcular la fecha y no habia forma de ver el error: el log del contenedor no
+ * se alcanza desde aca, y la ruta /simular contesta un 500 pelado. Leer el
+ * codigo no alcanzo. Va con el token de sincronizacion, como /catalogo, porque
+ * no hay sesion de por medio.
+ *
+ * Las respuestas van en la query, separadas por coma:
+ *   /flujo-prueba?r=donde_pt:local,quien_fabrica:maquila_vessena,formula:nueva
+ */
+rutasDesarrollos.get('/flujo-prueba', exigirTokenSync, async (req, res) => {
+    const resp = new Map();
+    for (const par of String(req.query.r || '').split(',')) {
+        const corte = par.indexOf(':');
+        if (corte > 0) resp.set(par.slice(0, corte).trim(), par.slice(corte + 1).trim());
+    }
+    const p = { fecha_ingreso: '2026-12-18', motor: 'flujo' };
+    try {
+        const plan = await porFlujo(p, null, null, resp);
+        res.json({
+            ok: true,
+            camino: plan.camino,
+            dias: plan.dias,
+            fecha: plan.fecha,
+            cuantos: plan.etapas.length,
+            etapas: plan.etapas.map((e) => e.bloque + '/' + e.orden + ' ' + e.etapa + ' (' + e.dias + 'd)'),
+        });
+    } catch (e) {
+        res.json({ ok: false, error: e.message, donde: String(e.stack || '').split('\n').slice(0, 5) });
+    }
+});
+
 rutasDesarrollos.get('/catalogo', exigirTokenSync, async (_req, res) => {
     const tablas = {
         items: 'SELECT * FROM des_items',
