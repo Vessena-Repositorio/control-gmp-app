@@ -512,6 +512,10 @@ function formAlta(){
      cambia el camino: si se redibujaran en cada recálculo, se le borraría lo
      que acaba de destildar. */
   const pintarOpcionales=(t,ori)=>{
+    /* El arbol ya pregunta por maquinaria y por molde (128). Dejar aca los
+       mismos tildes seria pedir la misma definicion dos veces, y poder
+       contestarla distinto en cada lugar. */
+    $("#opc-bloque").hidden=true; return;
     const clave=(t&&ori)?t+"|"+ori:"";
     if(clave===opcClave)return;
     opcClave=clave;
@@ -529,6 +533,9 @@ function formAlta(){
      elegir. Si el tipo tiene una sola clase, queda elegida y no se pregunta. */
   let claseTipo="";
   const pintarClases=(t)=>{
+    /* La clase era la cuarta pregunta del motor viejo (112). En el arbol la
+       reemplazan las ramas: que pasa con la formula, que pasa con el empaque. */
+    $("#clase-bloque").hidden=true; return;
     if(t===claseTipo)return;
     claseTipo=t;
     const lista=(t&&CAT.clases&&CAT.clases[t])||[];
@@ -549,6 +556,10 @@ function formAlta(){
      catálogo, así que no se puede elegir una combinación que no existe. */
   let etiClave="",caminoImposible=false;
   const pintarEtiquetas=(t,ori)=>{
+    /* El empaque ya no se elige con un tipo "simple" o "complejo": el arbol
+       pregunta primario o secundario, rigido o flexible, y de ahi sale la
+       cadena. Y ningun camino del arbol es imposible: sale de lo contestado. */
+    $("#emp-bloque").hidden=true; caminoImposible=false; return;
     const clave=(t&&ori)?t+"|"+ori:"";
     if(clave===etiClave)return;
     etiClave=clave;
@@ -645,7 +656,7 @@ function formAlta(){
     if(!tipo||!ori||!ing){$("#calc").className="ctx-help";
       $("#calc").textContent="Elegí tipo, origen y fecha de ingreso y te muestro la fecha que sale del cálculo.";return;}
     try{
-      const r=await api("/simular",{method:"POST",body:JSON.stringify({tipo,origen:ori,clase:claseElegida(),
+      const r=await api("/simular",{method:"POST",body:JSON.stringify({motor:"flujo",tipo,origen:ori,clase:claseElegida(),
         maquila:maq,fecha_ingreso:ing,
         empaque_tipo:$("#f-etipo").value||null,empaque_origen:$("#f-eori").value||null,
         empaque_variante:$("#f-evar").value||null,
@@ -784,6 +795,7 @@ function formAlta(){
     if(caminoImposible){
       aviso("Un "+tipo+" "+$("#f-ori").value+" no es una combinación que se pueda abrir.","bad");return;}
     const cuerpo={
+      motor:"flujo",
       nombre:$("#f-nom").value,marca:$("#f-mar").value,tipo:tipo||null,
       origen:$("#f-ori").value||null,clase:claseElegida(),maquila:$("#f-maq").checked,
       varia_activo:$("#f-activo")?$("#f-activo").checked:false,

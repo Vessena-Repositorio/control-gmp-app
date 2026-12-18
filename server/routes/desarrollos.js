@@ -93,7 +93,12 @@ function loQueFaltaParaAbrir(p, reglasEt) {
        abre: la cadena del empaque es la que manda la fecha en la mitad de los
        caminos (123). No se rechaza al guardar -- un proyecto puede quedar en
        Solicitud a medio llenar -- pero no pasa a Desarrollo. */
-    const r = reglasEt && p.tipo && p.origen ? reglasEt[p.tipo + '|' + p.origen] : null;
+    /* En el motor de flujo (127) el empaque no se elige con un tipo "simple" o
+       "complejo": sale del arbol, que pregunta si es primario o secundario,
+       rigido o flexible, y si lleva molde. Esa exigencia es del motor viejo, y
+       aplicarsela a un proyecto del arbol lo dejaria en Solicitud para siempre. */
+    const r = (p.motor !== 'flujo') && reglasEt && p.tipo && p.origen
+        ? reglasEt[p.tipo + '|' + p.origen] : null;
     if (r && r.exige && !p.empaque_tipo) falta.push('material de empaque');
     if (!p.precio_posicion && !p.costo_objetivo && !p.forecast) {
         falta.push('posicionamiento de precio, costo objetivo y forecast');
@@ -589,6 +594,90 @@ async function porPlantilla(p, cliente, ajustes, respuestas) {
     };
 }
 
+/** El catalogo de temas del motor de flujo (127). */
+async function catalogoItems(cliente) {
+    const q = cliente ? cliente.query.bind(cliente) : consultar;
+    const { rows } = await q(`SELECT * FROM des_items WHERE aplica ORDER BY bloque, orden, etapa`);
+    return rows;
+}
+
+/** Las reglas que encienden cada tema (129), con sus condiciones. */
+async function reglasItem(cliente) {
+    const q = cliente ? cliente.query.bind(cliente) : consultar;
+    const { rows } = await q(
+        `SELECT r.id, r.clave, r.item, r.efecto, r.dias, r.depende_de, r.prioridad,
+                COALESCE(
+                    jsonb_agg(jsonb_build_object('pregunta', c.pregunta, 'valor', c.valor))
+                        FILTER (WHERE c.regla IS NOT NULL),
+                    '[]'::jsonb) AS condiciones
+           FROM des_item_reglas r
+           LEFT JOIN des_item_regla_condiciones c ON c.regla = r.id
+          WHERE r.aplica
+          GROUP BY r.id, r.clave, r.item, r.efecto, r.dias, r.depende_de, r.prioridad`);
+    return rows;
+}
+
+/**
+ * El plan armado por el motor de flujo (127 a 129).
+ *
+ * Devuelve lo mismo que porPlantilla para que todo lo que ya existe --las
+ * fechas, el Gantt, los avisos, los ajustes del proyecto-- siga funcionando
+ * sin enterarse de cual de los dos motores armo el plan. La diferencia esta
+ * solo en de donde salen las etapas: alla se copia la lista del camino, aca se
+ * encienden temas sueltos segun lo contestado.
+ *
+ * Los ajustes del proyecto y los temas excluidos se aplican igual que alla, y
+ * por las mismas razones: un tema sacado no tiene que ocupar un renglon ni
+ * empujar la fecha, y lo que se toco a mano sobre el plan ya armado manda sobre
+ * lo que diga el catalogo.
+ */
+async function porFlujo(p, cliente, ajustes, respuestas) {
+    const dichas = respuestas || (p.id ? await respuestasDe(p.id, cliente) : new Map());
+
+    const [arbol, reglasCam, items, reglasIt] = await Promise.all([
+        arbolFlujo(cliente), reglasCamino(cliente), catalogoItems(cliente), reglasItem(cliente),
+    ]);
+
+    /* Solo pesan las respuestas de preguntas visibles, por lo mismo que en la
+       ruta /flujo: una rama abandonada no tiene que armar plan. */
+    const visibles = visiblesDe(arbol, dichas);
+    const vistas = new Map();
+    for (const q of visibles) {
+        if (dichas.has(q.clave)) vistas.set(q.clave, dichas.get(q.clave));
+    }
+
+    const base = itemsDe(items, reglasIt, vistas);
+    const excluidos = excluidosValidos(p.temas_excluidos, base);
+    const quedan = excluidos.length ? base.filter((e) => !excluidos.includes(e.etapa)) : base;
+    const etapas = conAjustesDelProyecto(quedan, ajustes);
+    const dias = duracionDe(etapas);
+    const { camino } = caminoDe(reglasCam, vistas);
+
+    return {
+        dias,
+        fecha: (dias !== null && p.fecha_ingreso) ? sumarDias(p.fecha_ingreso, dias) : null,
+        etapas,
+        excluidos,
+        camino,
+        preguntas: visibles,
+        respuestas: Object.fromEntries(vistas),
+    };
+}
+
+/**
+ * El plan de un proyecto, lo arme el motor que lo arme.
+ *
+ * Los proyectos abiertos antes del 17/12/2026 llevan motor = 'plantilla' y
+ * siguen con el de los trece caminos: su plan ya esta materializado en
+ * des_proyecto_etapas y no hay por que rearmarlo con otras reglas. Los nuevos,
+ * los que se abren contestando el arbol, llevan 'flujo'.
+ */
+async function planDe(p, cliente, ajustes, respuestas) {
+    return (p && p.motor === 'flujo')
+        ? porFlujo(p, cliente, ajustes, respuestas)
+        : porPlantilla(p, cliente, ajustes, respuestas);
+}
+
 /** Copia la plantilla al proyecto, con las fechas ya resueltas. */
 async function crearEtapas(cliente, proyecto, etapasPlantilla) {
     const conFecha = etapasConFecha(proyecto.fecha_ingreso, etapasPlantilla);
@@ -649,7 +738,7 @@ async function ajustesDe(proyectoId, cliente) {
  */
 async function recalcularEtapas(cliente, proyecto) {
     const ajustes = await ajustesDe(proyecto.id, cliente);
-    const plan = await porPlantilla(proyecto, cliente, ajustes);
+    const plan = await planDe(proyecto, cliente, ajustes);
     if (!plan.etapas.length || !proyecto.fecha_ingreso) return null;
     const conFecha = etapasConFecha(proyecto.fecha_ingreso, plan.etapas);
     for (const e of conFecha) {
@@ -856,10 +945,11 @@ rutasDesarrollos.post('/simular', leer, async (req, res, next) => {
             empaque_tipo: ['simple', 'complejo'].includes(req.body?.empaque_tipo) ? req.body.empaque_tipo : null,
             empaque_origen: ORIGENES.includes(req.body?.empaque_origen) ? req.body.empaque_origen : null,
             temas_excluidos: req.body?.temas_excluidos,
+            motor: req.body?.motor === 'flujo' ? 'flujo' : 'plantilla',
         };
         // Lo contestado viaja en el pedido: el proyecto todavía no existe (126).
         const dichas = await respuestasValidas(req.body?.respuestas);
-        const plan = await porPlantilla(p, null, null, dichas);
+        const plan = await planDe(p, null, null, dichas);
         const panel = plazoDe(p);
 
         /* Las fechas de la vista previa salen de etapasConFecha, la MISMA
@@ -1105,6 +1195,11 @@ rutasDesarrollos.post('/proyectos', cargar, async (req, res, next) => {
             costo_objetivo: texto(b.costo_objetivo, 500),
             forecast: texto(b.forecast, 500),
             notas: texto(b.notas, 4000),
+            /* Con que motor se arma el plan. Lo manda la pantalla: el alta que
+               contesta el arbol dice "flujo", cualquier otra cosa sigue con la
+               plantilla del camino. Los 41 proyectos abiertos antes del
+               17/12/2026 quedan todos en plantilla. */
+            motor: b.motor === 'flujo' ? 'flujo' : 'plantilla',
         };
 
         const falta = loQueFaltaParaAbrir(datos, await reglasEtiqueta());
@@ -1115,7 +1210,7 @@ rutasDesarrollos.post('/proyectos', cargar, async (req, res, next) => {
         // La fecha sale de la plantilla: suma de bloques, con las etapas de
         // cada bloque corriendo en paralelo.
         const plan = falta.length ? { dias: null, fecha: null, etapas: [] }
-                                  : await porPlantilla(datos, null, null, dichas);
+                                  : await planDe(datos, null, null, dichas);
         const calculada = plan.fecha;
 
         // Una fecha distinta de la calculada no se rechaza: se acepta y queda
@@ -1145,8 +1240,9 @@ rutasDesarrollos.post('/proyectos', cargar, async (req, res, next) => {
                    (nombre, marca, tipo, origen, maquila, varia_activo, fecha_ingreso,
                     fecha_objetivo, fecha_objetivo_actual, excepcion_motivo, linea, estado,
                     precio_posicion, costo_objetivo, forecast, notas, creado_por, creado_por_id,
-                    empaque_tipo, empaque_origen, temas_excluidos, clase, empaque_variante)
-                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)
+                    empaque_tipo, empaque_origen, temas_excluidos, clase, empaque_variante,
+                    motor, camino_calculado)
+                 VALUES (,,,,,,,,,,,,,,,,,,,,,,,,)
                  RETURNING *`,
                 [datos.nombre, datos.marca, datos.tipo, datos.origen, datos.maquila,
                  datos.varia_activo, datos.fecha_ingreso, objetivo,
@@ -1155,7 +1251,7 @@ rutasDesarrollos.post('/proyectos', cargar, async (req, res, next) => {
                  datos.precio_posicion, datos.costo_objetivo, datos.forecast, datos.notas,
                  quien(req), req.usuario?.id || null,
                  datos.empaque_tipo, datos.empaque_origen, excluidos, datos.clase,
-                 datos.empaque_variante]
+                 datos.empaque_variante, datos.motor, plan.camino || null]
             );
             const p = rows[0];
             /* Las respuestas se guardan aunque el proyecto quede en Solicitud:
@@ -1270,7 +1366,7 @@ rutasDesarrollos.put('/proyectos/:id', cargar, async (req, res, next) => {
             `SELECT count(*)::int AS n FROM des_reprogramaciones WHERE proyecto_id = $1`, [id]);
         const recalcular = clasificacionCambio && cuantasReprog[0].n === 0 && !antes.excepcion_motivo;
         // Si la clasificacion cambia, cambia la plantilla y con ella la fecha.
-        const planNuevo = recalcular ? await porPlantilla(datos) : null;
+        const planNuevo = recalcular ? await planDe(datos) : null;
         const nuevaObjetivo = recalcular ? planNuevo.fecha : antes.fecha_objetivo;
         const nuevaActual = recalcular ? nuevaObjetivo : antes.fecha_objetivo_actual;
 
@@ -1333,7 +1429,7 @@ rutasDesarrollos.post('/proyectos/:id/abrir', cargar, async (req, res, next) => 
         const falta = loQueFaltaParaAbrir(p, await reglasEtiqueta());
         if (falta.length) throw fallo(400, 'Todavía falta: ' + falta.join(', ') + '.');
 
-        const plan = await porPlantilla(p);
+        const plan = await planDe(p);
         if (!plan.fecha) throw fallo(400, 'No hay plantilla cargada para ' + p.tipo + ' ' + p.origen + '.');
         const objetivo = plan.fecha;
         const resultado = await enTransaccion(async (cliente) => {
