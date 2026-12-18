@@ -1292,7 +1292,7 @@ rutasDesarrollos.post('/proyectos', cargar, async (req, res, next) => {
                     precio_posicion, costo_objetivo, forecast, notas, creado_por, creado_por_id,
                     empaque_tipo, empaque_origen, temas_excluidos, clase, empaque_variante,
                     motor, camino_calculado)
-                 VALUES (,,,,,,,,,,,,,,,,,,,,,,,,)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)
                  RETURNING *`,
                 [datos.nombre, datos.marca, datos.tipo, datos.origen, datos.maquila,
                  datos.varia_activo, datos.fecha_ingreso, objetivo,
