@@ -24,7 +24,7 @@ import { consultar, enTransaccion } from '../db.js';
 import { exigirPermiso } from '../lib/acceso.js';
 import { puede } from '../lib/permisos.js';
 import { relojLocal, comoDia } from '../lib/tareas.js';
-import { visiblesDe, caminoDe, faltanDe } from '../lib/desarrollos-flujo.js';
+import { visiblesDe, caminoDe, faltanDe, itemsDe } from '../lib/desarrollos-flujo.js';
 import { exigirTokenSync } from '../lib/auth.js';
 import {
     PLAZOS, DESCUENTO_MAQUILA, TIPOS, ORIGENES, ESTADOS, ESTADOS_ACTIVOS,
