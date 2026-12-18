@@ -652,6 +652,13 @@ async function porFlujo(p, cliente, ajustes, respuestas) {
     for (const q of visibles) {
         if (dichas.has(q.clave)) vistas.set(q.clave, dichas.get(q.clave));
     }
+    /* Las que vienen del formulario y no del arbol (142) no estan en
+       `visibles`, asi que el bucle de arriba no las copia. Van aparte: sin
+       esto, una regla condicionada a la linea de envasado no se dispara nunca
+       y el bloque del tercerizado no entra en el plan. */
+    for (const clave of RESPUESTAS_EXTERNAS) {
+        if (dichas.has(clave)) vistas.set(clave, dichas.get(clave));
+    }
 
     const base = itemsDe(items, reglasIt, vistas);
     const excluidos = excluidosValidos(p.temas_excluidos, base);

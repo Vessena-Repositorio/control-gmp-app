@@ -598,7 +598,11 @@ export const FASES = ['Apertura', 'Factibilidad', 'Desarrollo',
    de ortografía parte un carril en dos y nadie se entera. Cuál le toca a cada
    tema es dato (des_plantillas.carril, migración 099) y se corrige desde la
    pantalla Plantillas. */
-export const CARRILES = ['Fórmula', 'Arte y empaque', 'Común'];
+// 'Tercerizado' (143) es la franja del envasado tercerizado: busqueda del
+// proveedor, contrato y habilitacion del MSP. Corre en el mismo tramo que el
+// resto --colgada de la estabilidad de formula-- y no en un tramo propio,
+// porque un tramo nuevo esperaria ademas el arte, el empaque y el registro.
+export const CARRILES = ['Fórmula', 'Arte y empaque', 'Común', 'Tercerizado'];
 
 const siempre = () => true;
 
