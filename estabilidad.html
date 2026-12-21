@@ -522,6 +522,27 @@ async function loadAll(){const d=await gRead();if(d){if(d.productos)try{producto
     s.checkpoints.forEach(cp=>{
       if(cp.codigo==='4S'){cp.codigo='3A';cp.mes=3;cp.fechaReal='';if(s.fechaInicio)cp.fechaProgramada=addM(s.fechaInicio,3);if(!cp.condiciones)cp.condiciones={estufa:emptyCondResult(),heladera:emptyCondResult(),luz:emptyCondResult(),patron:emptyCondResult()};if(!cp.fase)cp.fase='acelerada';}
     });
+    /* Un muestreo sin `mes` cargado no se dibujaba en NINGUNA parte. El panel
+       reparte los muestreos por fase --compartido, acelerada, natural-- y el
+       que no cae en ninguna se pierde sin aviso. Y la fase, hasta acá, se le
+       ponía solo al primer muestreo y solo si su mes era exactamente 0: con el
+       mes vacío esa comparación da falso y el muestreo quedaba huérfano.
+       Claudia, 21/12/2026: "para el lote 18652 no tengo donde anotar el
+       tiempo 0". Lo veía en el reporte --"0A (Mes )", con el mes en blanco--
+       pero no tenía dónde cargarlo.
+       El código ya dice las dos cosas: 0A es el mes 0 de la acelerada, 12N el
+       mes 12 de la natural. Se deducen de ahí en vez de dejar el muestreo
+       invisible. Solo se toca lo que falta: un mes 0 ya cargado se respeta. */
+    const conFases=s.checkpoints.some(c=>c.fase);
+    s.checkpoints.forEach(cp=>{
+      const cod=String(cp.codigo||'');
+      if(cp.mes===undefined||cp.mes===null||cp.mes===''){const m=cod.match(/^(\d+)/);if(m)cp.mes=Number(m[1]);}
+      if(conFases&&!cp.fase){
+        if(cp.mes===0)cp.fase='compartido';
+        else if(/N$/i.test(cod))cp.fase='natural';
+        else if(/A$/i.test(cod))cp.fase='acelerada';
+      }
+    });
     if(s.checkpoints.length&&s.checkpoints[0].mes===0&&!s.checkpoints[0].fase&&(s.tipoLote==='desarrollo'||s.tipoLote==='startup'||s.tipoLote==='lanzamiento')){s.checkpoints[0].fase='compartido';s.checkpoints[0].codigo='0';}
     s.checkpoints.forEach(cp=>{
       if(cp.mes>0&&!cp.condiciones&&(cp.codigo.includes('A')||cp.fase==='acelerada')){cp.condiciones={estufa:emptyCondResult(),heladera:emptyCondResult(),luz:emptyCondResult(),patron:emptyCondResult()};if(cp.activo||cp.ph||cp.viscosidad){cp.condiciones.patron={organoleptico:cp.organoleptico||'',ph:cp.ph||'',activo:cp.activo||'',viscosidad:cp.viscosidad||'',microbiologia:cp.microbiologia||'',homogeneidad:cp.homogeneidad||'',cumple:cp.cumple||'',observaciones:cp.observaciones||''};};if(!cp.fase)cp.fase='acelerada';}
@@ -916,8 +937,23 @@ function renderDetail(){
           h += '<button class="btn ghost sm" data-addnat="1">+ Punto natural</button>';
           h += '</details>';
         }
+        /* Red de seguridad. Lo que no cayó en ninguna fase se dibuja igual, en
+           su propio bloque. Antes desaparecía del panel sin aviso --el estudio
+           se veía completo y el muestreo no estaba-- y la única forma de
+           notarlo era que el reporte lo reclamara.
+           La deducción de arriba debería dejar esto siempre vacío. Si aparece
+           algo, es un caso que no previmos: mejor verlo y poder cargarlo que
+           perderlo. */
+        const sueltos=s.checkpoints.filter(c=>c.fase!=='compartido'&&c.fase!=='acelerada'&&c.fase!=='natural');
+        if(sueltos.length){
+          h += '<div style="margin-bottom:14px"><h3 style="font-size:13px;color:var(--ink);margin:0 0 8px 0">Sin etapa asignada</h3>';
+          h += sueltos.map(cp=>{const i=s.checkpoints.indexOf(cp);const st=s.rechazado?'atrasado':cpS(cp);
+            return cp.condiciones?renderCondCp(cp,i,st,s.rechazado,s.categoria):renderFlatCp(cp,i,st,s.rechazado,s.categoria);}).join('');
+          h += '</div>';
+        }
         return h;
       } else {
+
         // Legacy: flat checkpoints
         let h = s.checkpoints.map((cp,i)=>{
           const st=s.rechazado?'atrasado':cpS(cp);
