@@ -613,7 +613,7 @@ async function catalogoItems(cliente) {
 async function reglasItem(cliente) {
     const q = cliente ? cliente.query.bind(cliente) : consultar;
     const { rows } = await q(
-        `SELECT r.id, r.clave, r.item, r.efecto, r.dias, r.depende_de, r.prioridad,
+        `SELECT r.id, r.clave, r.item, r.efecto, r.dias, r.depende_de, r.empieza_con, r.prioridad,
                 COALESCE(
                     jsonb_agg(jsonb_build_object('pregunta', c.pregunta, 'valor', c.valor))
                         FILTER (WHERE c.regla IS NOT NULL),
@@ -621,7 +621,7 @@ async function reglasItem(cliente) {
            FROM des_item_reglas r
            LEFT JOIN des_item_regla_condiciones c ON c.regla = r.id
           WHERE r.aplica
-          GROUP BY r.id, r.clave, r.item, r.efecto, r.dias, r.depende_de, r.prioridad`);
+          GROUP BY r.id, r.clave, r.item, r.efecto, r.dias, r.depende_de, r.empieza_con, r.prioridad`);
     return rows;
 }
 

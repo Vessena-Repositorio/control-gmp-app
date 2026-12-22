@@ -186,6 +186,11 @@ export function itemsDe(items, reglas, resp) {
         const actual = dentro.get(r.item) || { ...base };
         if (r.efecto === 'dias' && r.dias != null) actual.dias = r.dias;
         if (r.efecto === 'depende' && r.depende_de) actual.depende_de = r.depende_de;
+        /* Lo mismo que 'depende', para la relación de a uno (156). Hizo falta
+           cuando el arte se partió en dos: la solicitud de muestras arranca
+           con el arte, y cuál de los dos arranca depende de si el primario es
+           flexible. */
+        if (r.efecto === 'empieza_con' && r.empieza_con) actual.empieza_con = r.empieza_con;
         dentro.set(r.item, actual);
     }
 
