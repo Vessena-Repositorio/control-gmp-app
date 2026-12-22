@@ -55,10 +55,31 @@ export function visiblesDe(arbol, resp) {
     const visible = new Map();
     for (const p of arbol) visible.set(p.clave, !p.abre_si_pregunta);
 
+    /* La puerta que CIERRA (154), al lado de la que abre. Se lee igual: el
+       padre tiene que estar visible y contestado con alguno de esos valores.
+       Existe porque `abre_si_pregunta` es uno solo y hay condiciones que son
+       un "salvo que": el empaque secundario se pregunta cuando el material es
+       nuevo, SALVO que el primario sea flexible. Colgarla del flexible en vez
+       de cerrarla dejaba sin preguntar el caso de etiqueta nueva sin primario
+       nuevo. */
+    const cerrada = (p) => {
+        if (!p.cierra_si_pregunta) return false;
+        const padre = p.cierra_si_pregunta;
+        const padreVisible = (RESPUESTAS_EXTERNAS.has(padre) && !visible.has(padre))
+            || visible.get(padre) === true;
+        return padreVisible && (p.cierra_si_valores || []).includes(resp.get(padre));
+    };
+
     for (let pasada = 0; pasada < arbol.length + 1; pasada++) {
         let cambio = false;
         for (const p of arbol) {
-            if (!p.abre_si_pregunta) continue;
+            /* Una pregunta de raiz tambien se puede cerrar, asi que la puerta
+               se mira antes de saltear las que no tienen `abre_si`. */
+            if (!p.abre_si_pregunta) {
+                const abierta = !cerrada(p);
+                if (visible.get(p.clave) !== abierta) { visible.set(p.clave, abierta); cambio = true; }
+                continue;
+            }
             /* Un padre que no está en el árbol es un campo del formulario
                (RESPUESTAS_EXTERNAS): no se "muestra", así que se lo toma por
                presente y lo único que decide es lo que vino contestado. */
@@ -67,7 +88,8 @@ export function visiblesDe(arbol, resp) {
             const padreVisible = externa || visible.get(p.abre_si_pregunta) === true;
 
             const valorPadre = resp.get(p.abre_si_pregunta);
-            const abre = padreVisible && (p.abre_si_valores || []).includes(valorPadre);
+            const abre = padreVisible && (p.abre_si_valores || []).includes(valorPadre)
+                && !cerrada(p);
             if (visible.get(p.clave) !== abre) { visible.set(p.clave, abre); cambio = true; }
         }
         if (!cambio) break;

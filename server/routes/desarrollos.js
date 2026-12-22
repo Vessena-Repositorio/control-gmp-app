@@ -436,7 +436,8 @@ async function arbolFlujo(cliente) {
     const q = cliente ? cliente.query.bind(cliente) : consultar;
     const { rows } = await q(
         `SELECT clave, titulo, ayuda, opciones, orden,
-                abre_si_pregunta, abre_si_valores
+                abre_si_pregunta, abre_si_valores,
+                cierra_si_pregunta, cierra_si_valores
            FROM des_preguntas
           WHERE aplica
             AND (si_lleva IS NULL OR abre_si_pregunta IS NOT NULL)
