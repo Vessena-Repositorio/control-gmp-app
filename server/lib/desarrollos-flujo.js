@@ -34,9 +34,10 @@
 export const RESPUESTAS_EXTERNAS = new Set(['linea_tercerizado']);
 
 /**
- * Las preguntas que corresponde mostrar, dado lo contestado hasta ahora.
+ * Resuelve el árbol: qué preguntas quedan abiertas y qué respuestas se dan por
+ * sentadas. Lo usan `visiblesDe` y `fijadasDe`, que son las dos caras de esto.
  *
- * Una pregunta se muestra si no cuelga de nadie, o si su padre está visible Y
+ * Una pregunta se abre si no cuelga de nadie, o si su padre está visible Y
  * contestado con alguno de los valores que la abren. Lo primero importa: si se
  * contesta "local", se abre el bloque de fórmula y se contesta, y después se
  * cambia a "importado", las respuestas del bloque siguen guardadas pero el
@@ -49,11 +50,20 @@ export const RESPUESTAS_EXTERNAS = new Set(['linea_tercerizado']);
  *
  * @param {Array}  arbol  filas de des_preguntas del árbol
  * @param {Map}    resp   clave de pregunta -> valor contestado
- * @returns {Array} las filas visibles, en el orden en que vinieron
+ * @returns {{visible: Map, fijadas: Map}}
  */
-export function visiblesDe(arbol, resp) {
+function resolver(arbol, resp) {
     const visible = new Map();
     for (const p of arbol) visible.set(p.clave, !p.abre_si_pregunta);
+
+    /* Las respuestas que el motor da por sentadas (157). Ver `fijada` abajo. */
+    const fijadas = new Map();
+    const efectiva = (clave) => (fijadas.has(clave) ? fijadas.get(clave) : resp.get(clave));
+
+    /* Un padre "presente": o está visible en el árbol, o es un campo del
+       formulario que no vive en el árbol (RESPUESTAS_EXTERNAS). */
+    const padrePresente = (padre) =>
+        (RESPUESTAS_EXTERNAS.has(padre) && !visible.has(padre)) || visible.get(padre) === true;
 
     /* La puerta que CIERRA (154), al lado de la que abre. Se lee igual: el
        padre tiene que estar visible y contestado con alguno de esos valores.
@@ -65,9 +75,24 @@ export function visiblesDe(arbol, resp) {
     const cerrada = (p) => {
         if (!p.cierra_si_pregunta) return false;
         const padre = p.cierra_si_pregunta;
-        const padreVisible = (RESPUESTAS_EXTERNAS.has(padre) && !visible.has(padre))
-            || visible.get(padre) === true;
-        return padreVisible && (p.cierra_si_valores || []).includes(resp.get(padre));
+        return padrePresente(padre) && (p.cierra_si_valores || []).includes(efectiva(padre));
+    };
+
+    /* La tercera puerta (157): la que no pregunta porque la respuesta ya se
+       sabe. La dictó Claudia el 23/12: si el envase primario es rígido, lleva
+       etiqueta como secundario, porque si no estaríamos vendiendo un producto
+       con envase y sin etiqueta. Preguntarlo dejaba armar ese proyecto
+       imposible, y el plan que salía definía un arte que nunca se diseñaba.
+       No alcanzaba con cerrarla: una pregunta cerrada no aporta respuesta y
+       las dos preguntas que cuelgan de ella --el origen y el tipo de
+       secundario-- se cerraban también. Así que la respuesta se FIJA: la
+       pregunta no se muestra, pero vale como contestada para todo lo demás.
+       La respuesta fijada pisa lo que hubiera guardado de antes, que es el
+       punto: un proyecto viejo con "no" contestado pasa a leerse bien. */
+    const fijada = (p) => {
+        if (!p.fija_si_pregunta || p.fija_valor === null || p.fija_valor === undefined) return false;
+        const padre = p.fija_si_pregunta;
+        return padrePresente(padre) && (p.fija_si_valores || []).includes(efectiva(padre));
     };
 
     for (let pasada = 0; pasada < arbol.length + 1; pasada++) {
@@ -78,24 +103,52 @@ export function visiblesDe(arbol, resp) {
             if (!p.abre_si_pregunta) {
                 const abierta = !cerrada(p);
                 if (visible.get(p.clave) !== abierta) { visible.set(p.clave, abierta); cambio = true; }
-                continue;
+            } else {
+                /* Un padre que no está en el árbol es un campo del formulario
+                   (RESPUESTAS_EXTERNAS): no se "muestra", así que se lo toma por
+                   presente y lo único que decide es lo que vino contestado. */
+                const valorPadre = efectiva(p.abre_si_pregunta);
+                const abre = padrePresente(p.abre_si_pregunta)
+                    && (p.abre_si_valores || []).includes(valorPadre)
+                    && !cerrada(p);
+                if (visible.get(p.clave) !== abre) { visible.set(p.clave, abre); cambio = true; }
             }
-            /* Un padre que no está en el árbol es un campo del formulario
-               (RESPUESTAS_EXTERNAS): no se "muestra", así que se lo toma por
-               presente y lo único que decide es lo que vino contestado. */
-            const externa = RESPUESTAS_EXTERNAS.has(p.abre_si_pregunta)
-                && !visible.has(p.abre_si_pregunta);
-            const padreVisible = externa || visible.get(p.abre_si_pregunta) === true;
 
-            const valorPadre = resp.get(p.abre_si_pregunta);
-            const abre = padreVisible && (p.abre_si_valores || []).includes(valorPadre)
-                && !cerrada(p);
-            if (visible.get(p.clave) !== abre) { visible.set(p.clave, abre); cambio = true; }
+            /* Se fija sólo lo que de otro modo se preguntaría: una pregunta que
+               ni siquiera está abierta no tiene respuesta que dar por sentada. */
+            const vale = visible.get(p.clave) === true && fijada(p);
+            if (vale && fijadas.get(p.clave) !== p.fija_valor) {
+                fijadas.set(p.clave, p.fija_valor); cambio = true;
+            } else if (!vale && fijadas.has(p.clave)) {
+                fijadas.delete(p.clave); cambio = true;
+            }
         }
         if (!cambio) break;
     }
 
-    return arbol.filter((p) => visible.get(p.clave));
+    return { visible, fijadas };
+}
+
+/**
+ * Las preguntas que corresponde mostrar. Las de respuesta fijada quedan
+ * afuera: no se preguntan, aunque cuenten como contestadas.
+ */
+export function visiblesDe(arbol, resp) {
+    const { visible, fijadas } = resolver(arbol, resp);
+    return arbol.filter((p) => visible.get(p.clave) && !fijadas.has(p.clave));
+}
+
+/**
+ * Las respuestas que el motor da por sentadas, dado lo contestado.
+ *
+ * Quien arma el plan tiene que sumarlas a lo que contestó la persona: son
+ * respuestas que no se preguntan pero sí pesan, y sin ellas las reglas que
+ * dependen de ellas no se disparan nunca.
+ *
+ * @returns {Map} clave de pregunta -> valor fijado
+ */
+export function fijadasDe(arbol, resp) {
+    return resolver(arbol, resp).fijadas;
 }
 
 /**

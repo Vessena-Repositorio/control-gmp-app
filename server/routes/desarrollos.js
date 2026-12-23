@@ -24,7 +24,7 @@ import { consultar, enTransaccion } from '../db.js';
 import { exigirPermiso } from '../lib/acceso.js';
 import { puede } from '../lib/permisos.js';
 import { relojLocal, comoDia } from '../lib/tareas.js';
-import { visiblesDe, caminoDe, faltanDe, itemsDe, RESPUESTAS_EXTERNAS } from '../lib/desarrollos-flujo.js';
+import { visiblesDe, fijadasDe, caminoDe, faltanDe, itemsDe, RESPUESTAS_EXTERNAS } from '../lib/desarrollos-flujo.js';
 import { exigirTokenSync } from '../lib/auth.js';
 import {
     PLAZOS, DESCUENTO_MAQUILA, TIPOS, ORIGENES, ESTADOS, ESTADOS_ACTIVOS,
@@ -437,7 +437,8 @@ async function arbolFlujo(cliente) {
     const { rows } = await q(
         `SELECT clave, titulo, ayuda, opciones, orden,
                 abre_si_pregunta, abre_si_valores,
-                cierra_si_pregunta, cierra_si_valores
+                cierra_si_pregunta, cierra_si_valores,
+                fija_si_pregunta, fija_si_valores, fija_valor
            FROM des_preguntas
           WHERE aplica
             AND (si_lleva IS NULL OR abre_si_pregunta IS NOT NULL)
@@ -660,6 +661,10 @@ async function porFlujo(p, cliente, ajustes, respuestas) {
     for (const clave of RESPUESTAS_EXTERNAS) {
         if (dichas.has(clave)) vistas.set(clave, dichas.get(clave));
     }
+    /* Las que el motor da por sentadas (157): no se preguntan, asi que no estan
+       en `visibles`, pero pesan. Van al final a proposito: una respuesta fijada
+       pisa lo que hubiera contestado de antes. */
+    for (const [clave, valor] of fijadasDe(arbol, dichas)) vistas.set(clave, valor);
 
     const base = itemsDe(items, reglasIt, vistas);
     const excluidos = excluidosValidos(p.temas_excluidos, base);
@@ -1145,6 +1150,9 @@ rutasDesarrollos.post('/flujo', leer, async (req, res, next) => {
         for (const p of visibles) {
             if (dadas.has(p.clave)) vistas.set(p.clave, dadas.get(p.clave));
         }
+        /* Igual que en porFlujo: las fijadas pesan aunque no se pregunten, y
+           pisan lo contestado de antes. */
+        for (const [clave, valor] of fijadasDe(arbol, dadas)) vistas.set(clave, valor);
 
         const { camino, regla } = caminoDe(reglas, vistas);
         const falta = faltanDe(visibles, vistas);
