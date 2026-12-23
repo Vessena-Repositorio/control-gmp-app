@@ -1141,6 +1141,12 @@ rutasDesarrollos.get('/catalogo', exigirTokenSync, async (_req, res) => {
         camino_condiciones: 'SELECT * FROM des_camino_regla_condiciones',
         item_reglas: 'SELECT * FROM des_item_reglas',
         item_condiciones: 'SELECT * FROM des_item_regla_condiciones',
+        /* Las puertas del árbol (172). Sin esto el volcado no alcanza para
+           reproducir lo que la app pregunta: las condiciones que cierran o dan
+           por contestada una pregunta quedaban afuera, y medir contra el
+           volcado daba un árbol distinto del que corre. */
+        pregunta_puertas: 'SELECT * FROM des_pregunta_puertas',
+        pregunta_puerta_condiciones: 'SELECT * FROM des_pregunta_puerta_condiciones',
     };
     const salida = {};
     for (const [nombre, sql] of Object.entries(tablas)) {
