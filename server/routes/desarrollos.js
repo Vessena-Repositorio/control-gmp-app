@@ -435,14 +435,28 @@ async function respuestasValidas(crudas, cliente) {
 async function arbolFlujo(cliente) {
     const q = cliente ? cliente.query.bind(cliente) : consultar;
     const { rows } = await q(
-        `SELECT clave, titulo, ayuda, opciones, orden,
-                abre_si_pregunta, abre_si_valores,
-                cierra_si_pregunta, cierra_si_valores,
-                fija_si_pregunta, fija_si_valores, fija_valor
-           FROM des_preguntas
-          WHERE aplica
-            AND (si_lleva IS NULL OR abre_si_pregunta IS NOT NULL)
-          ORDER BY orden, clave`);
+        /* Las puertas como reglas (172) viajan con cada pregunta, con sus
+           condiciones adentro: el motor las necesita juntas para resolver el
+           árbol de una pasada. */
+        `SELECT q.clave, q.titulo, q.ayuda, q.opciones, q.orden,
+                q.abre_si_pregunta, q.abre_si_valores,
+                q.cierra_si_pregunta, q.cierra_si_valores,
+                q.fija_si_pregunta, q.fija_si_valores, q.fija_valor,
+                COALESCE((
+                    SELECT jsonb_agg(jsonb_build_object(
+                               'clave', g.clave, 'tipo', g.tipo, 'valor', g.valor,
+                               'prioridad', g.prioridad, 'aplica', g.aplica,
+                               'condiciones', COALESCE((
+                                   SELECT jsonb_agg(jsonb_build_object(
+                                              'pregunta', c.pregunta, 'valor', c.valor))
+                                     FROM des_pregunta_puerta_condiciones c
+                                    WHERE c.puerta = g.clave), '[]'::jsonb)))
+                      FROM des_pregunta_puertas g
+                     WHERE g.pregunta = q.clave AND g.aplica), '[]'::jsonb) AS puertas
+           FROM des_preguntas q
+          WHERE q.aplica
+            AND (q.si_lleva IS NULL OR q.abre_si_pregunta IS NOT NULL)
+          ORDER BY q.orden, q.clave`);
     return rows;
 }
 

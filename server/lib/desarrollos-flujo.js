@@ -72,7 +72,20 @@ function resolver(arbol, resp) {
        nuevo, SALVO que el primario sea flexible. Colgarla del flexible en vez
        de cerrarla dejaba sin preguntar el caso de etiqueta nueva sin primario
        nuevo. */
+    /* Las puertas como REGLAS (172), al lado de las columnas. Una pregunta
+       puede tener dos motivos distintos para cerrarse o para darse por
+       contestada -- el secundario se cierra con un flexible nuevo Y con un
+       flexible modificado -- y una columna sola no alcanza. Se cumplen todas
+       las condiciones juntas, como en las reglas de los temas; para un "o",
+       dos puertas. */
+    const puertaCorre = (g) =>
+        (g.condiciones || []).length > 0
+        && g.condiciones.every((c) => padrePresente(c.pregunta) && efectiva(c.pregunta) === c.valor);
+
+    const puertasDe = (p, tipo) => (p.puertas || []).filter((g) => g.tipo === tipo && g.aplica !== false);
+
     const cerrada = (p) => {
+        if (puertasDe(p, 'cierra').some(puertaCorre)) return true;
         if (!p.cierra_si_pregunta) return false;
         const padre = p.cierra_si_pregunta;
         return padrePresente(padre) && (p.cierra_si_valores || []).includes(efectiva(padre));
@@ -89,10 +102,18 @@ function resolver(arbol, resp) {
        pregunta no se muestra, pero vale como contestada para todo lo demás.
        La respuesta fijada pisa lo que hubiera guardado de antes, que es el
        punto: un proyecto viejo con "no" contestado pasa a leerse bien. */
+    /* Devuelve el valor fijado, o undefined si ninguna puerta fija esta
+       pregunta. Las reglas (172) van primero y entre ellas gana la de mayor
+       prioridad, que es como se resuelve que un rígido modificado fije el
+       primario en "no" y un flexible lo fije en "sí". */
     const fijada = (p) => {
-        if (!p.fija_si_pregunta || p.fija_valor === null || p.fija_valor === undefined) return false;
+        const reglas = puertasDe(p, 'fija').filter(puertaCorre)
+            .sort((a, b) => (b.prioridad || 0) - (a.prioridad || 0));
+        if (reglas.length) return reglas[0].valor;
+        if (!p.fija_si_pregunta || p.fija_valor === null || p.fija_valor === undefined) return undefined;
         const padre = p.fija_si_pregunta;
-        return padrePresente(padre) && (p.fija_si_valores || []).includes(efectiva(padre));
+        return (padrePresente(padre) && (p.fija_si_valores || []).includes(efectiva(padre)))
+            ? p.fija_valor : undefined;
     };
 
     for (let pasada = 0; pasada < arbol.length + 1; pasada++) {
@@ -116,10 +137,10 @@ function resolver(arbol, resp) {
 
             /* Se fija sólo lo que de otro modo se preguntaría: una pregunta que
                ni siquiera está abierta no tiene respuesta que dar por sentada. */
-            const vale = visible.get(p.clave) === true && fijada(p);
-            if (vale && fijadas.get(p.clave) !== p.fija_valor) {
-                fijadas.set(p.clave, p.fija_valor); cambio = true;
-            } else if (!vale && fijadas.has(p.clave)) {
+            const valor = visible.get(p.clave) === true ? fijada(p) : undefined;
+            if (valor !== undefined && fijadas.get(p.clave) !== valor) {
+                fijadas.set(p.clave, valor); cambio = true;
+            } else if (valor === undefined && fijadas.has(p.clave)) {
                 fijadas.delete(p.clave); cambio = true;
             }
         }
