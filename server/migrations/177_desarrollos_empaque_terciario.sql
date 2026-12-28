@@ -80,24 +80,24 @@ ON CONFLICT (etapa) DO NOTHING;
 
 -- ── Las reglas: entran con una modificación que toca el terciario ─────────
 
-INSERT INTO des_item_reglas (clave, item, efecto, prioridad, nota,
+-- Ojo con el depende_de: la tabla tiene CHECK (efecto <> 'depende' OR
+-- depende_de IS NOT NULL), asi que una regla 'depende' tiene que nacer con su
+-- lista puesta. Ponerla en un UPDATE posterior hace fallar el INSERT.
+
+INSERT INTO des_item_reglas (clave, item, efecto, prioridad, depende_de, nota,
                              actualizado_en, actualizado_por)
 VALUES
- ('terc_muestras', 'Solicitud de muestras del empaque terciario', 'entra', 0,
+ ('terc_muestras', 'Solicitud de muestras del empaque terciario', 'entra', 0, NULL,
   'El terciario se modifica: hay que pedir muestras.', now(), 'migración 177'),
- ('terc_maquina', 'Prueba en máquina del empaque terciario', 'entra', 0,
+ ('terc_maquina', 'Prueba en máquina del empaque terciario', 'entra', 0, NULL,
   'Probar la caja o la funda en la máquina.', now(), 'migración 177'),
- ('terc_shipping', 'Shipping test del empaque terciario', 'entra', 0,
+ ('terc_shipping', 'Shipping test del empaque terciario', 'entra', 0, NULL,
   'El shipping test de la caja o la funda.', now(), 'migración 177'),
  ('terc_costeo_tras_muestras', 'Costeo', 'depende', 2,
+  ARRAY['Desarrollo de fórmula', 'Solicitud de muestras del empaque terciario'],
   'El costo del insumo se sabe cuando llegan las muestras del terciario. Repite Desarrollo de fórmula porque una regla pisa el depende_de entero.',
   now(), 'migración 177')
 ON CONFLICT (clave) DO NOTHING;
-
-UPDATE des_item_reglas
-   SET depende_de = ARRAY['Desarrollo de fórmula',
-                          'Solicitud de muestras del empaque terciario']
- WHERE clave = 'terc_costeo_tras_muestras';
 
 INSERT INTO des_item_regla_condiciones (regla, regla_clave, pregunta, valor)
 SELECT r.id, r.clave, c.pregunta, c.valor
