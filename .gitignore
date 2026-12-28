@@ -9,18 +9,7 @@ Anexo-NC-Desvios-CAPA.pdf
 docs/Flujo-desarrollos.html
 catalogo-desarrollos.json
 docs/Planes-por-camino.html
-docs/Protocolo-testeo-desarrollos.md
-docs/Protocolo-testeo-desarrollos.html
-docs/Protocolo-testeo-desarrollos.pdf
-docs/Protocolo-testeo-desarrollos-2.md
-docs/Protocolo-testeo-desarrollos-2.html
-docs/Protocolo-testeo-desarrollos-2.pdf
-docs/Protocolo-testeo-desarrollos-3.md
-docs/Protocolo-testeo-desarrollos-3.html
-docs/Protocolo-testeo-desarrollos-3.pdf
-docs/Protocolo-testeo-desarrollos-4.md
-docs/Protocolo-testeo-desarrollos-4.html
-docs/Protocolo-testeo-desarrollos-4.pdf
-docs/Protocolo-testeo-desarrollos-5.md
-docs/Protocolo-testeo-desarrollos-5.html
-docs/Protocolo-testeo-desarrollos-5.pdf
+# Los protocolos de testeo de Desarrollos, en todas sus versiones y formatos.
+# Van con un patron y no uno por uno: listados a mano, cada protocolo nuevo
+# nacia fuera del ignore, y este repositorio es publico.
+docs/Protocolo-testeo-desarrollos*
